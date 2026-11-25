@@ -1,0 +1,13 @@
+bin/AstraPrint-linux-amd64
+bin/AstraPrint-windows-amd64.exe
+bin/gateway.exe
+gateway.exe
+go_build_rovnoMark_cmd_gateway.exe
+docs/__pycache__/
+docs/*.py
+.idea/
+# Локальные базы и данные приложения
+data/
+data-dev/
+bin/data/
+CHANGELOG.md

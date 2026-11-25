@@ -1,0 +1,674 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>API AstraPrint для разработчика 1С</title><style>
+:root{--ink:#1c293a;--muted:#546377;--accent:#155c97;--paper:#fff;--line:#dce3eb}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:76px}
+body{margin:0;background:#edf1f5;color:var(--ink);font:17px/1.65 'Segoe UI',Arial,sans-serif}
+.toolbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;
+gap:16px;background:#173b60;color:#fff;padding:13px max(24px,calc((100vw - 980px)/2));font-size:14px}
+button{border:1px solid #fff9;border-radius:5px;padding:9px 14px;background:#fff;color:#173b60;
+font:600 14px 'Segoe UI',Arial,sans-serif;cursor:pointer;white-space:nowrap}
+main{max-width:980px;margin:28px auto;background:var(--paper);padding:52px 64px 64px;box-shadow:0 5px 24px #21344b0b}
+h1,h2,h3{line-height:1.2;page-break-after:avoid;break-after:avoid;color:#152d46}
+h1{font-size:38px;color:#111;margin:0 0 14px;font-weight:700}
+.eyebrow{color:var(--accent);font-weight:600;font-size:18px;margin:0 0 28px}
+h2{font-size:27px;margin:50px 0 18px}h3{font-size:21px;margin:30px 0 12px}
+p{margin:12px 0}a{color:var(--accent);text-underline-offset:3px;overflow-wrap:anywhere}
+nav{background:#f2f6fa;border-radius:7px;padding:24px 28px;margin:34px 0}
+nav h2{margin:0 0 15px;font-size:23px}nav ol{columns:2;column-gap:32px;list-style:none;padding:0;margin:0}
+nav li{break-inside:avoid;line-height:1.4;margin:0 0 11px}nav a{text-decoration:none}
+ol{padding-left:26px}li{padding-left:5px;margin:9px 0}
+.table-wrap{overflow-x:auto;margin:19px 0 25px}table{border-collapse:collapse;width:100%;font-size:15.5px;line-height:1.5}
+th{background:#eaf1f8;text-align:left;font-weight:600;border-bottom:2px solid #b7c9dc}
+td,th{padding:11px 13px;vertical-align:top;border-top:1px solid var(--line)}
+td:first-child{width:31%;font-weight:500}tbody tr:nth-child(even){background:#fafbfd}
+figure{margin:28px 0 32px;text-align:center;break-inside:avoid}
+figure img{display:block;max-width:100%;height:auto;margin:0 auto;border:1px solid #ccd5e0;border-radius:5px}
+figcaption{margin:10px 0 0;color:var(--muted);font-size:14px;text-align:left}
+code{font-family:Consolas,monospace;background:#eef2f7;padding:1px 4px}
+footer{max-width:980px;margin:0 auto 30px;padding:0 22px;color:var(--muted);font-size:13px}
+@media(max-width:700px){body{font-size:16px}main{margin:0;padding:30px 22px}h1{font-size:31px}
+h2{font-size:24px}nav ol{columns:1}.toolbar{position:static;padding:12px 18px;flex-wrap:wrap}
+td,th{padding:9px}table{font-size:14px}}
+@media print{@page{size:A4;margin:18mm 17mm}html{scroll-behavior:auto}body{background:white;font-size:10.5pt;line-height:1.5}
+.toolbar{display:none}main{max-width:none;margin:0;padding:0;box-shadow:none}h1{font-size:26pt}h2{font-size:18pt;margin-top:25pt}
+h3{font-size:13pt}p{orphans:3;widows:3}nav{padding:15px 18px}nav ol{columns:2}
+.table-wrap{overflow:visible}table{font-size:9.5pt;line-height:1.4}td,th{padding:7px 8px}
+tr{break-inside:avoid}thead{display:table-header-group}figure img{max-height:215mm;max-width:100%;width:auto}
+figcaption{font-size:9pt}a{color:inherit;text-decoration:none}footer{margin:20px 0 0;padding:0;font-size:9pt}
+}
+
+    main{max-width:1120px}pre{background:#f3f6fa;border:1px solid #dde5ef;padding:17px 20px;
+    margin:0 0 25px;overflow:auto;line-height:1.5;tab-size:4;border-radius:0 0 5px 5px}
+    pre code{padding:0;background:none;font:14px/1.5 Consolas,monospace;white-space:pre}
+    .code-label{background:#e7eef6;color:#35506d;padding:6px 20px;font-size:12px;font-weight:700;
+    margin:22px 0 0;border:1px solid #dde5ef;border-bottom:0;border-radius:5px 5px 0 0}
+    td:first-child{width:auto}td code{overflow-wrap:anywhere}h3{overflow-wrap:anywhere}
+    @media print{main{max-width:none}pre{white-space:pre-wrap;overflow:visible;break-inside:auto}
+    pre code{white-space:pre-wrap;font-size:8pt;overflow-wrap:anywhere}.code-label{break-after:avoid}}
+    </style></head><body><div class="toolbar"><span>AstraPrint · API для 1С</span><button onclick="window.print()">Печать / Сохранить в PDF</button></div><main><h1 id="section-API-AstraPrint-для-разработчика-1С">API AstraPrint для разработчика 1С</h1>
+<p>Функционал, HTTP-методы, форматы данных и порядок обмена</p>
+<p>Редакция от 17 ноября 2026 года. Базовый адрес установки: <strong>http://dbs06:8080</strong>.</p>
+<p>Документ описывает реализацию текущего рабочего каталога проекта: маршруты <code>internal/api/router.go</code>, обработчики <code>internal/api/handlers_*.go</code>, модели <code>internal/models/models.go</code> и операции хранилища. Это описание фактического поведения, включая ограничения реализации. Запущенная на сервере сборка может отличаться: перед внедрением сравните <code>/api/system/info</code> и выполните приёмку на тестовой установке. Изменяющие запросы к рабочей системе при подготовке документа не выполнялись.</p>
+<p>Все номера, имена шаблонов и коды в примерах условные. Примеры запросов не предназначены для выполнения на производственной линии без подготовки. В этой инструкции «обязателен» означает требование интеграции; отдельно отмечены случаи, когда сервер проверяет его неполно.</p>
+<nav aria-label="Содержание"><h2>Содержание</h2><ol><li><a href="#section-1-Функциональные-возможности-и-порядок-обмена">1 Функциональные возможности и порядок обмена</a></li><li><a href="#section-2-Общие-правила-HTTP-и-JSON">2 Общие правила HTTP и JSON</a></li><li><a href="#section-3-Карта-методов">3 Карта методов</a></li><li><a href="#section-4-Создание-задачи">4 Создание задачи</a></li><li><a href="#section-5-Добавление-и-догрузка-кодов">5 Добавление и догрузка кодов</a></li><li><a href="#section-6-Состояние-отдельной-задачи">6 Состояние отдельной задачи</a></li><li><a href="#section-7-Поиск-активных-задач">7 Поиск активных задач</a></li><li><a href="#section-8-Остановка-и-итоговая-сверка">8 Остановка и итоговая сверка</a></li><li><a href="#section-9-Выгрузка-кодов-и-чтений">9 Выгрузка кодов и чтений</a></li><li><a href="#section-10-Паспорт-отдельного-кода">10 Паспорт отдельного кода</a></li><li><a href="#section-11-Справочники-линий-и-привязок">11 Справочники линий и привязок</a></li><li><a href="#section-12-Принтеры-и-шаблоны">12 Принтеры и шаблоны</a></li><li><a href="#section-13-Камеры-и-последние-чтения">13 Камеры и последние чтения</a></li><li><a href="#section-14-Диагностика-и-мониторинг">14 Диагностика и мониторинг</a></li><li><a href="#section-15-Состояния-и-семантика-результатов">15 Состояния и семантика результатов</a></li><li><a href="#section-16-Ошибки-повторы-и-восстановление">16 Ошибки повторы и восстановление</a></li><li><a href="#section-17-Пример-HTTP-обмена-на-языке-1С">17 Пример HTTP-обмена на языке 1С</a></li><li><a href="#section-18-Контрольный-список-внедрения">18 Контрольный список внедрения</a></li><li><a href="#section-19-Источники-и-границы-проверки">19 Источники и границы проверки</a></li></ol></nav><h2 id="section-1-Функциональные-возможности-и-порядок-обмена">1 Функциональные возможности и порядок обмена</h2>
+<p>Основной сценарий 1С: получить линии и их привязки → узнать шаблоны и поля принтера → создать задачу на линии → сохранить <code>task_id</code> в 1С → догружать коды порциями → контролировать прогресс → остановить задачу → выгрузить результаты печати и чтений.</p>
+<p>Сервис управляет печатью и локальным учётом. Методов заказа кодов в «Честном ЗНАКе», проверки их государственного статуса, создания отчёта о нанесении или передачи такого отчёта в ГИС МТ в данном HTTP API нет. Эти процессы организуются отдельно в учётной системе.</p>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">Группа</th>
+<th scope="col">Возможности</th>
+</tr></thead><tbody>
+<tr><td>Задачи</td><td>Создание, загрузка кодов, получение состояния, поиск активной задачи, остановка</td></tr>
+<tr><td>Результаты</td><td>Полный срез кодов задачи с состояниями, внешними ID и весом; отдельная выгрузка чтений камер</td></tr>
+<tr><td>Справочники</td><td>Линии, принтеры, привязки, камеры, шаблоны и поля шаблонов</td></tr>
+<tr><td>Диагностика</td><td>Версия сервиса, живой обзор линий, журнал событий, история телеметрии и чтений</td></tr>
+<tr><td>Конфигурация</td><td>Создание и перезапись параметров линий, принтеров, привязок и камер</td></tr>
+</tbody></table></div>
+<p>На одной линии приложение ожидает не более одной задачи в состояниях <code>active</code> или <code>ready</code>. Запросы создания и загрузки сериализуйте на стороне 1С по линии/задаче: проверка занятости и создание не объединены в одну защищённую от гонок операцию.</p>
+<h2 id="section-2-Общие-правила-HTTP-и-JSON">2 Общие правила HTTP и JSON</h2>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">Правило</th>
+<th scope="col">Контракт</th>
+</tr></thead><tbody>
+<tr><td>Транспорт</td><td>HTTP. В приложении используется <code>ListenAndServe</code>; собственная настройка HTTPS отсутствует</td></tr>
+<tr><td>Авторизация</td><td>В показанном маршрутизаторе нет проверки Bearer, Basic, API key, сессии или PIN. Если перед сервисом стоит прокси с авторизацией, его требования согласуйте отдельно</td></tr>
+<tr><td>Заголовки запроса</td><td><code>Content-Type: application/json; charset=utf-8</code> при наличии JSON-тела; <code>Accept: application/json</code></td></tr>
+<tr><td>Кодировка</td><td>UTF-8. JSON формируйте сериализатором 1С, не конкатенацией строк</td></tr>
+<tr><td>Параметры URL</td><td>Идентификаторы передаются в query или сегменте пути, как указано у метода; перенос ID в JSON не заменяет query</td></tr>
+<tr><td>Имена полей</td><td>Используйте регистр и написание из документа. Ответы разных методов не имеют единой обёртки</td></tr>
+<tr><td>ID сервиса</td><td>Целое положительное число. Храните связь документа 1С с <code>task_id</code>, <code>line_id</code> и внешними ID кодов</td></tr>
+<tr><td>Суммы и счётчики</td><td>В статистике задач — JSON-числа; телеметрия устройств часто возвращает строки, включая <code>N/A</code></td></tr>
+<tr><td>Пустые значения</td><td>Возможны <code>null</code>, <code>[]</code>, пустая строка, отсутствие необязательного поля и нулевая дата; разбирайте их раздельно</td></tr>
+<tr><td>Успех</td><td>Для описанных операций обычно HTTP 200, в том числе при создании. HTTP 201/202 не используются</td></tr>
+<tr><td>Ошибка обработчика</td><td>Обычно объект <code>{&quot;error&quot;:&quot;Текст ошибки&quot;}</code> с HTTP-кодом ошибки</td></tr>
+<tr><td>Неизвестный маршрут</td><td>Может вернуть ответ файлового сервера, перенаправление или не-JSON; проверяйте HTTP-код и тело</td></tr>
+<tr><td>Удаление и частичная правка</td><td>HTTP DELETE/PATCH/PUT для конфигурации не реализованы</td></tr>
+</tbody></table></div>
+<p>PIN остановки основного веб-интерфейса проверяется в браузере; параметр PIN в серверном API не предусмотрен. Доступ к сети сервиса даёт доступ и к изменяющим методам, если внешний слой доступа его не ограничивает.</p>
+<h3 id="section-2-1-Время-и-пустые-коллекции">2.1 Время и пустые коллекции</h3>
+<p><code>timestamp</code> обзора и остановки, <code>read_at</code> и даты структур Go сериализуются в RFC3339, например <code>2026-11-17T08:41:00Z</code>. Поля <code>started_at</code>, <code>created_at</code>, <code>last_code_printed_at</code>, <code>stop_event_at</code>, а также <code>printTime</code> паспорта могут быть строками SQLite вида <code>2026-11-17 08:41:00</code> без зоны. Не применяйте ко всем полям один безусловный парсер локального времени. Нулевая дата может иметь вид <code>0001-01-01T00:00:00Z</code>; считайте её отсутствующей датой.</p>
+<p><code>GET /api/lines</code>, <code>/api/assignments</code>, <code>/api/stats</code>, отдельные массивы <code>/api/printers</code> и <code>/api/dashboard/live</code> могут вернуть <code>null</code> при отсутствии элементов. <code>/api/scanners</code>, <code>/api/scanners/reads</code> и обе полные выгрузки кодов/чтений нормализуют пустой результат в <code>[]</code>. Для <code>/api/task/active</code> действует особое правило из раздела 7.</p>
+<h3 id="section-2-2-URL-кодирование">2.2 URL-кодирование</h3>
+<p>Кодируйте значения <code>template</code>, <code>dm</code> и дат как компоненты URL в UTF-8. Символ <code>+</code> внутри кода должен передаваться как <code>%2B</code>, <code>&amp;</code> как <code>%26</code>, <code>%</code> как <code>%25</code>, <code>#</code> как <code>%23</code>, разделитель ASCII 29 как <code>%1D</code>. Не кодируйте URL целиком: <code>/</code>, <code>?</code>, <code>=</code> и разделители параметров должны сохранить своё назначение. JSON-экранирование и URL-кодирование — разные операции.</p>
+<h2 id="section-3-Карта-методов">3 Карта методов</h2>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">HTTP</th>
+<th scope="col">Путь</th>
+<th scope="col">Назначение</th>
+</tr></thead><tbody>
+<tr><td>GET</td><td><code>/api/system/info</code></td><td>Сборка и версия схемы</td></tr>
+<tr><td>GET, POST</td><td><code>/api/lines</code></td><td>Получить линии / сохранить линию</td></tr>
+<tr><td>GET, POST</td><td><code>/api/assignments</code></td><td>Получить / сохранить привязку принтера</td></tr>
+<tr><td>GET</td><td><code>/api/printers</code></td><td>Принтеры и камеры по линиям, телеметрия, события</td></tr>
+<tr><td>POST</td><td><code>/api/printers/add</code></td><td>Сохранить принтер и зарегистрировать драйвер</td></tr>
+<tr><td>GET</td><td><code>/api/templates</code></td><td>Список шаблонов принтера</td></tr>
+<tr><td>GET</td><td><code>/api/template/fields</code></td><td>Имена полей шаблона</td></tr>
+<tr><td>POST</td><td><code>/api/task/create</code></td><td>Создать и подготовить задачу</td></tr>
+<tr><td>POST</td><td><code>/api/task/append</code></td><td>Добавить коды и запустить подачу</td></tr>
+<tr><td>POST, GET</td><td><code>/api/task/stop</code></td><td>Остановить задачу; для 1С используйте POST</td></tr>
+<tr><td>GET</td><td><code>/api/task/info</code></td><td>Подробная статистика задачи</td></tr>
+<tr><td>GET</td><td><code>/api/task/active</code></td><td>Найти активные задачи</td></tr>
+<tr><td>GET</td><td><code>/api/task_codes/{task_id}</code></td><td>Полный срез кодов задачи</td></tr>
+<tr><td>GET</td><td><code>/api/task_codes_scan/{task_id}</code></td><td>Полный журнал чтений задачи</td></tr>
+<tr><td>GET</td><td><code>/api/code/info</code></td><td>Паспорт кода</td></tr>
+<tr><td>GET</td><td><code>/api/dashboard/live</code></td><td>Обзор линий и состояния принтеров</td></tr>
+<tr><td>GET</td><td><code>/api/stats</code></td><td>История телеметрии принтера</td></tr>
+<tr><td>GET</td><td><code>/api/logs/history</code></td><td>Журнал событий с фильтрами</td></tr>
+<tr><td>GET, POST</td><td><code>/api/scanners</code></td><td>Получить / сохранить конфигурацию камер</td></tr>
+<tr><td>GET</td><td><code>/api/scanners/reads</code></td><td>Последние чтения камеры</td></tr>
+</tbody></table></div>
+<p>У методов без query-параметров тело GET не используется. Метод остановки изменяет состояние даже при GET; никогда не включайте его в проверку доступности, автоматический просмотр ссылок или безопасный повтор чтения.</p>
+<h2 id="section-4-Создание-задачи">4 Создание задачи</h2>
+<p><strong>POST <code>/api/task/create?line_id=1</code></strong></p>
+<p>Создаёт запись задачи, проверяет доступность принтеров линии, выбирает шаблон и подготавливает сеанс. Сами коды этим методом не передаются.</p>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">Где</th>
+<th scope="col">Параметр</th>
+<th scope="col">Тип</th>
+<th scope="col">Требование и назначение</th>
+</tr></thead><tbody>
+<tr><td>Query</td><td><code>line_id</code></td><td>integer &gt; 0</td><td>Обязателен; линия с активными привязанными принтерами</td></tr>
+<tr><td>JSON</td><td><code>template_name</code></td><td>string</td><td>Имя существующего макета; сервер не проверяет непустоту отдельно, ошибка возможна от драйвера</td></tr>
+<tr><td>JSON</td><td><code>dynamic_field_name</code></td><td>string</td><td>Имя поля кода. Для динамической печати обязательно задавайте; пустая строка включает статический режим</td></tr>
+<tr><td>JSON</td><td><code>static_fields</code></td><td>object string → string</td><td>Статические поля макета. Значения должны быть строками, включая даты, числа, артикулы</td></tr>
+<tr><td>JSON</td><td><code>rnd_text</code></td><td>string</td><td>Произвольный корреляционный текст 1С; сохраняется и возвращается в create/append/active/stop</td></tr>
+</tbody></table></div>
+<div class="code-label">JSON</div><pre><code>{
+  &quot;template_name&quot;: &quot;CZDM.rox&quot;,
+  &quot;dynamic_field_name&quot;: &quot;DM&quot;,
+  &quot;static_fields&quot;: {
+    &quot;Text01&quot;: &quot;ПАРТИЯ 000123&quot;,
+    &quot;Date01&quot;: &quot;17.11.2026&quot;
+  },
+  &quot;rnd_text&quot;: &quot;1C:ProductionOrder:000123&quot;
+}</code></pre>
+<p>Ответ HTTP 200:</p>
+<div class="code-label">JSON</div><pre><code>{
+  &quot;status&quot;: &quot;ready&quot;,
+  &quot;task_id&quot;: 4101,
+  &quot;rnd_text&quot;: &quot;1C:ProductionOrder:000123&quot;
+}</code></pre>
+<p>Сразу сохраните <code>task_id</code> в 1С. <code>status:&quot;ready&quot;</code> в этом ответе обозначает результат подготовки; к концу обработчика статус записи задачи уже устанавливается в <code>active</code>. Это не подтверждение печати. Подача динамических кодов запускается методом append. Для статического режима обработчик очищает очередь и выбирает шаблон; универсального отдельного HTTP-метода «напечатать N экземпляров» нет.</p>
+<p>Имена полей макета берите из <code>/api/template/fields</code>. Не помещайте одно и то же поле и в <code>dynamic_field_name</code>, и в <code>static_fields</code>. Для составной передачи драйверу имена статических полей сортируются, имена соединяются через <code>;</code>, значения через <code>|</code>; символ <code>|</code> из статических значений удаляется. Это фактическое ограничение данных, а не JSON-формата.</p>
+<p>Ошибки: 400 — неверный <code>line_id</code> или JSON; 404 — линия не найдена либо нет её активных принтеров; 409 — линия уже занята либо принтер отсутствует в активном менеджере; 503 — состояние принтера не допускает старт; 500 — БД, выбор шаблона или инициализация сеанса. При ошибке после создания записи задача может остаться в <code>failed</code>, а часть принтеров уже получить команды. Операция не является общей транзакцией с оборудованием.</p>
+<p><code>rnd_text</code> не является ключом идемпотентности и не имеет проверки уникальности. При потере ответа create не повторяйте запрос вслепую: сначала найдите задачу через active по линии и сопоставьте <code>rnd_text</code> с сохранённым запросом 1С.</p>
+<h2 id="section-5-Добавление-и-догрузка-кодов">5 Добавление и догрузка кодов</h2>
+<p><strong>POST <code>/api/task/append?task_id=4101</code></strong></p>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">Где</th>
+<th scope="col">Параметр</th>
+<th scope="col">Тип</th>
+<th scope="col">Назначение</th>
+</tr></thead><tbody>
+<tr><td>Query</td><td><code>task_id</code></td><td>integer &gt; 0</td><td>Обязательный ID созданной задачи</td></tr>
+<tr><td>JSON</td><td><code>codes</code></td><td>array, непустой</td><td>Коды в одном из форматов ниже; допустима смесь форматов</td></tr>
+<tr><td>Элемент</td><td><code>code</code></td><td>string</td><td>Полный код маркировки</td></tr>
+<tr><td>Элемент</td><td><code>ext_id</code></td><td>string, рекомендуется</td><td>Внешний идентификатор строки/кода 1С для обратного сопоставления</td></tr>
+</tbody></table></div>
+<p>Рекомендуемый формат с внешними идентификаторами:</p>
+<div class="code-label">JSON</div><pre><code>{
+  &quot;codes&quot;: [
+    {&quot;code&quot;:&quot;0104600840749372215ABCDE&lt;GS&gt;93ABCD&quot;,&quot;ext_id&quot;:&quot;000123-000001&quot;},
+    {&quot;code&quot;:&quot;0104600840749372215ABCDF&lt;GS&gt;93ABCD&quot;,&quot;ext_id&quot;:&quot;000123-000002&quot;}
+  ]
+}</code></pre>
+<p>Сокращённый формат без внешних идентификаторов:</p>
+<div class="code-label">JSON</div><pre><code>{&quot;codes&quot;:[&quot;0104600840749372215ABCDE\u001d93ABCD&quot;]}</code></pre>
+<p>В примере <code>\u001d</code> — JSON-представление одного символа GS. GTIN и код храните строками с сохранением ведущих нулей. <code>ext_id</code> может быть передан числом, но для GUID, длинных номеров и ведущих нулей используйте строку. Текущий разбор <code>ext_id</code> не выполняет полноценное обратное декодирование JSON-строки; выбирайте простые идентификаторы без кавычек, обратной косой черты и управляющих символов, например GUID или номер строки.</p>
+<p>Ответ HTTP 200:</p>
+<div class="code-label">JSON</div><pre><code>{
+  &quot;status&quot;: &quot;received&quot;,
+  &quot;count&quot;: 2,
+  &quot;pumper_started&quot;: true,
+  &quot;rnd_text&quot;: &quot;1C:ProductionOrder:000123&quot;,
+  &quot;gs1_validated&quot;: false
+}</code></pre>
+<p><code>count</code> — число принятых элементов запроса, не число отпечатков. <code>pumper_started</code> в текущем коде всегда возвращается как <code>true</code> после успешной записи и не подтверждает фактическую работу оборудования. Подтверждение печати получайте через info и выгрузку кодов.</p>
+<p>Коды всей порции сохраняются в одной транзакции. Уникальность проверяется по <code>(task_id, нормализованный code)</code>. Повтор одного кода в порции или уже существующий в задаче код приводит к ошибке записи и откату всей этой порции, обычно HTTP 500. Уже сохранённые предыдущие порции не откатываются. <code>ext_id</code> не имеет ограничения уникальности и не устраняет дубликаты. На уровне API не запрещено использовать тот же код в другой задаче — такую проверку обеспечьте в 1С.</p>
+<p>Обработчик не проверяет существование и допустимый статус задачи перед вставкой кодов. После записи он устанавливает <code>active</code>, поэтому append способен повторно активировать <code>stopped</code>/<code>completed</code>. Перед отправкой проверяйте известный <code>task_id</code> и <code>task_status</code>; не используйте append как автоматический механизм восстановления без отдельного решения оператора.</p>
+<p>Ошибки: 400 — неверный ID, некорректный JSON, пустой массив, недопустимый тип элемента; 422 — код не прошёл включённую GS1-валидацию; 500 — ошибка записи, в том числе дубликат. При выключенной строгой валидации сервер не гарантирует отклонение пустого <code>code</code>: валидируйте элементы в 1С.</p>
+<p>Размер порции и общий предел тела запроса в обработчике не заданы. Для начала наладки можно выбрать 500–1000 кодов на запрос и подобрать размер по времени ответа и характеристикам участка; это рекомендация клиента, а не лимит API. Сохраняйте состав каждой порции в журнале 1С до отправки.</p>
+<h3 id="section-5-1-Нормализация-и-GS1-валидация">5.1 Нормализация и GS1-валидация</h3>
+<p>Даже при выключенной проверке сервер нормализует представления разделителя в <code>&lt;GS&gt;</code>, обрезает крайние пробелы и один распознанный стартовый FNC1-префикс. Поддерживаются, в частности, реальный ASCII 29, текстовые формы <code>\u001d</code>, <code>&lt;GS&gt;</code>, <code>~d029</code>, <code>{FNC1}</code>. Рекомендуемое представление на входе — реальный GS через JSON-сериализатор либо канонический <code>&lt;GS&gt;</code>; не используйте самодельные диалекты экранирования.</p>
+<p>Строгая проверка включается параметром запуска сервера <code>-validate-gs1</code>; по умолчанию выключена. Она рассчитана на короткую структуру: <code>01</code> + 14 цифр GTIN + <code>21</code> + 6 символов + GS + <code>93</code> + 4 символа. Первый символ шестизначной группы — идентификатор страны, следующие пять — серийная часть. При проверке допускаются страны <code>1..5</code>, <code>A..E</code>, <code>a..e</code>; набор символов серийной части и хвоста ограничен реализацией парсера.</p>
+<p>Это проверка конкретного локального формата, а не универсальная проверка всех GS1 и криптографической подлинности. Дополнительные символы после первых четырёх символов AI 93 текущий парсер не сохраняет при пересборке. Для длинных кодов AI 91/92 и иных товарных групп необходимо согласовать режим валидации до загрузки.</p>
+<h2 id="section-6-Состояние-отдельной-задачи">6 Состояние отдельной задачи</h2>
+<p><strong>GET <code>/api/task/info?task_id=4101</code></strong></p>
+<p>Query <code>task_id</code>: обязательное целое &gt; 0. Ответ HTTP 200:</p>
+<div class="code-label">JSON</div><pre><code>{
+  &quot;task_id&quot;: 4101,
+  &quot;line_id&quot;: 1,
+  &quot;line_name&quot;: &quot;Линия 1&quot;,
+  &quot;template_name&quot;: &quot;CZDM.rox&quot;,
+  &quot;task_status&quot;: &quot;active&quot;,
+  &quot;started_at&quot;: &quot;2026-11-17 08:00:00&quot;,
+  &quot;last_code_printed_at&quot;: &quot;2026-11-17 08:41:00&quot;,
+  &quot;stop_event_at&quot;: &quot;&quot;,
+  &quot;total_codes&quot;: 1000,
+  &quot;printed_count&quot;: 980,
+  &quot;in_buffer_count&quot;: 10,
+  &quot;pending_count&quot;: 10,
+  &quot;scanned_count&quot;: 970
+}</code></pre>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">Поле</th>
+<th scope="col">Тип</th>
+<th scope="col">Смысл</th>
+</tr></thead><tbody>
+<tr><td><code>task_id</code>, <code>line_id</code></td><td>integer</td><td>Идентификаторы задачи и линии</td></tr>
+<tr><td><code>line_name</code>, <code>template_name</code></td><td>string</td><td>Наименование линии и макета</td></tr>
+<tr><td><code>task_status</code></td><td>string</td><td>Состояние задачи; имя поля отличается от active и create</td></tr>
+<tr><td><code>started_at</code></td><td>string</td><td>В текущей реализации — время создания записи задачи</td></tr>
+<tr><td><code>last_code_printed_at</code></td><td>string</td><td>Максимальное <code>printed_at</code> по задаче либо пустая строка</td></tr>
+<tr><td><code>stop_event_at</code></td><td>string</td><td>Найденное время события остановки либо пустая строка; поиск по тексту журнала, не гарантированная дата остановки</td></tr>
+<tr><td><code>total_codes</code></td><td>integer</td><td>Число загруженных записей кодов задачи</td></tr>
+<tr><td><code>printed_count</code></td><td>integer</td><td>Записи со статусом <code>printed</code></td></tr>
+<tr><td><code>in_buffer_count</code></td><td>integer</td><td>Записи со статусом <code>in_buffer</code></td></tr>
+<tr><td><code>pending_count</code></td><td>integer</td><td>Записи со статусом <code>pending</code></td></tr>
+<tr><td><code>scanned_count</code></td><td>integer</td><td><code>COUNT(DISTINCT code)</code> по чтениям задачи, где <code>match_status &lt;&gt; &#x27;no_read&#x27;</code></td></tr>
+</tbody></table></div>
+<p><code>scanned_count</code> не является числом сканов, подтверждённых сопоставлением с напечатанными кодами. В текущей обработке чтение записывается как <code>unmatched</code>, и такие записи тоже входят в счётчик. Проверку принадлежности кодов партии выполняйте отдельным сопоставлением выгрузок.</p>
+<p>Ошибки: 400 — неверный ID; 404 — задачи нет; 500 — ошибка чтения метаданных. Часть ошибок чтения статистики игнорируется реализацией и может дать нулевые значения даже в ответе 200; при неожиданном обнулении проверяйте выгрузку, журнал и режим хранения.</p>
+<p>В ответе info нет <code>rnd_text</code>, <code>dynamic_field_name</code> и <code>static_fields</code>. Сохраняйте исходные параметры задачи в 1С.</p>
+<h2 id="section-7-Поиск-активных-задач">7 Поиск активных задач</h2>
+<p><strong>GET <code>/api/task/active?line_id=1&amp;printer_id=2</code></strong></p>
+<p>Оба фильтра необязательны: целые ≥ 0; 0 означает отсутствие фильтра. При указании обоих применяется пересечение условий. Фильтр <code>printer_id</code> ищет задачу по привязке принтера к линии, а не по факту печати конкретного кода. Возвращаются задачи <code>active</code> и <code>ready</code>, сортировка по <code>task_id</code> по убыванию.</p>
+<p>Если задачи есть, ответ — <strong>массив верхнего уровня</strong>:</p>
+<div class="code-label">JSON</div><pre><code>[
+  {
+    &quot;task_id&quot;: 4101,
+    &quot;line_id&quot;: 1,
+    &quot;line_name&quot;: &quot;Линия 1&quot;,
+    &quot;template_name&quot;: &quot;CZDM.rox&quot;,
+    &quot;dynamic_field_name&quot;: &quot;DM&quot;,
+    &quot;status&quot;: &quot;active&quot;,
+    &quot;created_at&quot;: &quot;2026-11-17 08:00:00&quot;,
+    &quot;rnd_text&quot;: &quot;1C:ProductionOrder:000123&quot;,
+    &quot;last_printed_code&quot;: &quot;0104600840749372215ABCDE&lt;GS&gt;93ABCD&quot;,
+    &quot;last_printed_at&quot;: &quot;2026-11-17 08:41:00&quot;,
+    &quot;stats&quot;: {&quot;total&quot;:1000,&quot;printed&quot;:980,&quot;buffered&quot;:10,&quot;scanned&quot;:970}
+  }
+]</code></pre>
+<p>Если задач нет, HTTP 200 с <strong>объектом</strong>:</p>
+<div class="code-label">JSON</div><pre><code>{&quot;status&quot;:&quot;no_active_tasks&quot;,&quot;message&quot;:&quot;Активные задачи не найдены&quot;,&quot;tasks&quot;:[]}</code></pre>
+<p>В 1С проверяйте тип корневого значения JSON. Массив используйте напрямую; из объекта извлекайте <code>tasks</code>. Вложенные <code>stats.total</code>, <code>printed</code>, <code>buffered</code>, <code>scanned</code> соответствуют статистике раздела 6. Даты и последний код могут быть пустыми строками. Ошибки: 400 — некорректный фильтр, 500 — БД.</p>
+<h2 id="section-8-Остановка-и-итоговая-сверка">8 Остановка и итоговая сверка</h2>
+<p><strong>POST <code>/api/task/stop?task_id=4101</code></strong>, без тела. Допускается GET с теми же последствиями; для интеграции используйте POST.</p>
+<p>Query <code>task_id</code>: целое &gt; 0, обязательно. Сначала задача переводится в <code>stopped</code>, затем выполняются опрос принтеров, сверка индексов и попытка очистки буферов. Подтверждённые коды фиксируются как <code>printed</code>, неподтверждённые возвращаются в <code>pending</code>. На опрос устройств предусмотрено окно 3 секунды; это не полный SLA HTTP-операции.</p>
+<div class="code-label">JSON</div><pre><code>{
+  &quot;task_id&quot;: 4101,
+  &quot;line_id&quot;: 1,
+  &quot;status&quot;: &quot;stopped&quot;,
+  &quot;timestamp&quot;: &quot;2026-11-17T11:45:00+03:00&quot;,
+  &quot;total_confirmed&quot;: 980,
+  &quot;remaining_pending&quot;: 20,
+  &quot;buffer_reverted_total&quot;: 10,
+  &quot;rnd_text&quot;: &quot;1C:ProductionOrder:000123&quot;,
+  &quot;printers_report&quot;: {
+    &quot;Printer_1&quot;: {
+      &quot;status&quot;: &quot;cleared&quot;,
+      &quot;last_printed_index&quot;: 980,
+      &quot;hardware_counter&quot;: 500980,
+      &quot;reverted_to_pending&quot;: 10
+    }
+  }
+}</code></pre>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">Поле</th>
+<th scope="col">Тип</th>
+<th scope="col">Значение</th>
+</tr></thead><tbody>
+<tr><td><code>total_confirmed</code></td><td>integer</td><td>Итоговый счётчик записей <code>printed</code></td></tr>
+<tr><td><code>remaining_pending</code></td><td>integer</td><td>Счётчик записей <code>pending</code>, включая невыданные и возвращённые из буфера</td></tr>
+<tr><td><code>buffer_reverted_total</code></td><td>integer</td><td>Сумма кодов, возвращённых из буферов в этой операции</td></tr>
+<tr><td><code>printers_report</code></td><td>object</td><td>Словарь по <strong>именам</strong> принтеров, а не по ID</td></tr>
+<tr><td><code>warnings</code></td><td>array of string, optional</td><td>Предупреждения опроса оборудования; ключ отсутствует, если список пуст</td></tr>
+</tbody></table></div>
+<p>Состояния <code>printers_report.*.status</code>: <code>cleared</code> — ветка опроса/сведения выполнена; <code>offline_skipped</code> — принтер отсутствует в менеджере; <code>error</code> — ошибка получения индекса, есть строка <code>error</code>; <code>timeout</code> — превышено окно опроса. <code>hardware_counter</code> может быть −1, если абсолютный счётчик не получен. Имена принтеров должны быть уникальны для корректного разбора словаря.</p>
+<p><strong>HTTP 200 и <code>stopped</code> не гарантируют очистку каждого принтера.</strong> <code>warnings</code> проверяйте обязательно. Кроме того, ошибки <code>ClearQueue</code> игнорируются, а ошибка сверки БД только журналируется: даже <code>cleared</code> не является безусловным подтверждением всех физических операций. Перед повторной печатью спорных кодов необходима сверка оборудования и полных результатов.</p>
+<p>Ошибки: 400 — неверный ID либо задача уже <code>stopped</code>/<code>completed</code>; 404 — задача не найдена; 500 — не удалось записать статус. Повтор stop не идемпотентен по HTTP-ответу: уже остановленная задача даёт 400. При потерянном ответе сначала получите info; если задача остановлена, не считайте этим подтверждённой успешную сверку оборудования.</p>
+<p>Остановка — операция задачи печати, не команда аппаратного аварийного останова конвейера. Останавливайте загрузку новых порций в 1С до stop и не допускайте одновременного append.</p>
+<h2 id="section-9-Выгрузка-кодов-и-чтений">9 Выгрузка кодов и чтений</h2>
+<h3 id="section-9-1-Коды-задачи">9.1 Коды задачи</h3>
+<p><strong>GET <code>/api/task_codes/4101</code></strong></p>
+<p>Также поддерживается <strong>GET <code>/api/task_codes/?task_id=4101</code></strong>. Сохраняйте завершающий <code>/</code> перед <code>?</code> в query-варианте. Сегмент пути имеет приоритет при корректном одиночном значении. Используйте один выбранный вариант.</p>
+<p>Результат HTTP 200 — полный массив записей, порядок <code>id ASC</code>; пустой массив <code>[]</code>. Фильтры, пагинация, <code>limit</code>, <code>offset</code> и параметр месяца не реализованы. Тело сначала собирается в памяти сервера, затем кодируется в JSON.</p>
+<div class="code-label">JSON</div><pre><code>[
+  {
+    &quot;id&quot;: 501,
+    &quot;task_id&quot;: 4101,
+    &quot;printer_id&quot;: 2,
+    &quot;code&quot;: &quot;0104600840749372215ABCDE&lt;GS&gt;93ABCD&quot;,
+    &quot;weight&quot;: &quot;0.350&quot;,
+    &quot;ext_id&quot;: &quot;000123-000001&quot;,
+    &quot;status&quot;: &quot;printed&quot;,
+    &quot;printer_index&quot;: 1,
+    &quot;printed_at&quot;: &quot;2026-11-17T08:41:00Z&quot;
+  }
+]</code></pre>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">Поле</th>
+<th scope="col">Тип</th>
+<th scope="col">Особенности</th>
+</tr></thead><tbody>
+<tr><td><code>id</code>, <code>task_id</code></td><td>integer</td><td>Внутренние ID; <code>id</code> относится к базе кодов</td></tr>
+<tr><td><code>printer_id</code></td><td>integer</td><td>0, если принтер ещё не назначен</td></tr>
+<tr><td><code>code</code></td><td>string</td><td>Нормализованный код, разделитель <code>&lt;GS&gt;</code></td></tr>
+<tr><td><code>weight</code></td><td>string, optional</td><td>Может отсутствовать; единицы и формат зависят от драйвера/настройки, API их не объявляет</td></tr>
+<tr><td><code>ext_id</code></td><td>string</td><td>Внешний ID из append, либо пустая строка</td></tr>
+<tr><td><code>status</code></td><td>string</td><td>Обычно <code>pending</code>, <code>in_buffer</code>, <code>printed</code></td></tr>
+<tr><td><code>printer_index</code></td><td>integer</td><td>Индекс в потоке назначенного принтера, 0 до назначения; не ID строки 1С</td></tr>
+<tr><td><code>printed_at</code></td><td>string</td><td>RFC3339; при отсутствии/ошибке разбора — нулевая дата</td></tr>
+</tbody></table></div>
+<p>Для отметки результата в 1С ориентируйтесь на <code>status</code>, а не только на наличие даты. <code>pending</code> — ожидает подачи; <code>in_buffer</code> — выдан в буфер, печать не подтверждена; <code>printed</code> — учтён как отпечатанный. Не трактуйте <code>printed</code> как подтверждение камеры или статуса ГИС МТ.</p>
+<h3 id="section-9-2-Чтения-задачи">9.2 Чтения задачи</h3>
+<p><strong>GET <code>/api/task_codes_scan/4101</code></strong> или <strong>GET <code>/api/task_codes_scan/?task_id=4101</code></strong>.</p>
+<p>HTTP 200 — полный массив в порядке <code>id ASC</code>, включая повторные чтения; пустой массив <code>[]</code>:</p>
+<div class="code-label">JSON</div><pre><code>[
+  {
+    &quot;id&quot;: 701,
+    &quot;scanner_id&quot;: 3,
+    &quot;line_id&quot;: 1,
+    &quot;task_id&quot;: 4101,
+    &quot;code&quot;: &quot;0104600840749372215ABCDE&lt;GS&gt;93ABCD&quot;,
+    &quot;match_status&quot;: &quot;unmatched&quot;,
+    &quot;read_at&quot;: &quot;2026-11-17T08:41:01Z&quot;,
+    &quot;good_scans_task&quot;: 0
+  }
+]</code></pre>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">Поле</th>
+<th scope="col">Тип</th>
+<th scope="col">Особенности</th>
+</tr></thead><tbody>
+<tr><td><code>id</code>, <code>scanner_id</code>, <code>line_id</code></td><td>integer</td><td>ID чтения, камеры и линии</td></tr>
+<tr><td><code>task_id</code>, <code>task_code_id</code></td><td>integer, optional</td><td>Могут отсутствовать при <code>null</code> в БД; поле <code>task_code_id</code> не обязательно заполнено даже для найденного в партии кода</td></tr>
+<tr><td><code>code</code></td><td>string</td><td>Полный текст чтения с <code>&lt;GS&gt;</code></td></tr>
+<tr><td><code>match_status</code></td><td>string</td><td>Текущее состояние записи; при записи успешного чтения устанавливается <code>unmatched</code></td></tr>
+<tr><td><code>read_at</code></td><td>string</td><td>Время чтения RFC3339, запись приводится к UTC</td></tr>
+<tr><td><code>good_scans_task</code></td><td>integer</td><td>В этой выгрузке вычисление не выполняется, остаётся 0; не используйте как статистику</td></tr>
+</tbody></table></div>
+<p>Не вычисляйте подтверждённый выпуск как длину массива. Для сверки стройте множество нормализованных <code>code</code>, сопоставляйте его с кодами задачи и отдельно учитывайте повторения, посторонние коды и состояния печати. В текущем менеджере события NoRead не сохраняются в этот журнал, поэтому по выгрузке нельзя восстановить все случаи несчитывания.</p>
+<p>Обе выгрузки: 400 — неверный ID; 500 — ошибка БД. Проверки наличия задачи в мастер-БД нет: неизвестный положительный ID также может дать <code>[]</code>, а не 404.</p>
+<h3 id="section-9-3-Ограничение-истории-и-хранения">9.3 Ограничение истории и хранения</h3>
+<p>Статистика задач и обе выгрузки читают <strong>текущую базу кодов</strong>. В режиме <code>sharded</code> это активный месячный шард; методы не ищут произвольную старую задачу по архивным месяцам и не принимают <code>month</code>. Поэтому метаданные старой задачи могут существовать, а info вернёт нулевые счётчики и выгрузки — <code>[]</code>.</p>
+<p>Выгружайте закрываемые партии в 1С своевременно и согласуйте процедуру архивного чтения отдельно. В режиме <code>monolith</code> месячного ограничения нет, но остальные ограничения методов сохраняются. Две последовательные выгрузки не образуют атомарный общий снимок; для итоговой сверки сначала остановите загрузку и завершите обработку партии.</p>
+<h2 id="section-10-Паспорт-отдельного-кода">10 Паспорт отдельного кода</h2>
+<p><strong>GET <code>/api/code/info?dm={полный_URL_кодированный_код}</code></strong></p>
+<p><code>dm</code> — обязательная непустая строка. Сервер заменяет реальный ASCII 29 на <code>&lt;GS&gt;</code>. Нормализатор append целиком здесь не вызывается; отправляйте канонический полный код без префиксов оборудования.</p>
+<div class="code-label">JSON</div><pre><code>{
+  &quot;product&quot;: &quot;CZDM.rox&quot;,
+  &quot;batch&quot;: &quot;4101&quot;,
+  &quot;line&quot;: &quot;Линия 1&quot;,
+  &quot;printTime&quot;: &quot;2026-11-17 08:41:00&quot;,
+  &quot;status&quot;: &quot;Нанесен на упаковку&quot;,
+  &quot;valid&quot;: true,
+  &quot;weight&quot;: &quot;0.350&quot;
+}</code></pre>
+<p>Все поля, кроме <code>valid</code>, — строки. <code>batch</code> — строковое представление ID задачи; <code>product</code> — имя шаблона. <code>printTime</code> может быть <code>Не отпечатан</code>. <code>valid=true</code> устанавливается и для <code>printed</code>, и для <code>in_buffer</code>; это не криптографическая или государственная проверка кода.</p>
+<p>Статусы: <code>Нанесен на упаковку</code>, <code>В буфере печати</code>, иначе <code>Загружен в очередь</code>. Поиск допускает SQL LIKE по подстроке и возвращает последнюю подходящую запись; <code>%</code> и <code>_</code> в переданном значении могут работать как шаблоны поиска. Не используйте этот метод для строгой массовой сверки уникальности — используйте полную выгрузку и точное сравнение в 1С. Архивный поиск в текущей реализации не следует считать надёжным контрактом.</p>
+<p>Ошибки: 400 — пустой <code>dm</code>; 404 — паспорт не получен, в том числе при ошибке хранилища, которую обработчик отображает как «Код не найден в базе данных».</p>
+<h2 id="section-11-Справочники-линий-и-привязок">11 Справочники линий и привязок</h2>
+<h3 id="section-11-1-Получение-линий">11.1 Получение линий</h3>
+<p><strong>GET <code>/api/lines</code></strong>, без параметров. HTTP 200: массив, при пустом результате возможен <code>null</code>.</p>
+<div class="code-label">JSON</div><pre><code>[{&quot;id&quot;:1,&quot;name&quot;:&quot;Линия 1&quot;,&quot;description&quot;:&quot;Участок фасовки&quot;,&quot;is_active&quot;:true,&quot;is_deleted&quot;:false}]</code></pre>
+<p>Возвращаются только активные, не удалённые линии, сортировка по имени. Поле <code>is_deleted</code> присутствует в модели, но запрос его не читает и выдаёт значение по умолчанию. Ошибка 500 — БД.</p>
+<h3 id="section-11-2-Сохранение-линии">11.2 Сохранение линии</h3>
+<p><strong>POST <code>/api/lines</code></strong>. JSON: <code>id</code> integer (0/отсутствие — новая запись), <code>name</code> string, <code>description</code> string, <code>is_active</code> boolean. Всегда передавайте полный набор значимых значений.</p>
+<div class="code-label">JSON</div><pre><code>{&quot;id&quot;:1,&quot;name&quot;:&quot;Линия 1&quot;,&quot;description&quot;:&quot;Участок фасовки&quot;,&quot;is_active&quot;:true}</code></pre>
+<p>HTTP 200: <code>{&quot;status&quot;:&quot;ok&quot;}</code>. ID новой линии в ответе не возвращается — получите список и сопоставьте с учётом уникальности названий на стороне интеграции. Используется INSERT OR REPLACE, не PATCH. Отсутствующее <code>is_active</code> станет false. <code>is_deleted</code> не сохраняется этим методом. Полная валидация имени/ссылок не реализована. Ошибки 400 — JSON, 500 — БД.</p>
+<h3 id="section-11-3-Получение-и-сохранение-привязок">11.3 Получение и сохранение привязок</h3>
+<p><strong>GET <code>/api/assignments</code></strong>: массив объектов <code>line_id</code> integer, <code>line_name</code> string, <code>printer_id</code> integer, <code>printer_name</code> string, <code>role</code> string; пустой результат может быть <code>null</code>.</p>
+<p><strong>POST <code>/api/assignments</code></strong>:</p>
+<div class="code-label">JSON</div><pre><code>{&quot;line_id&quot;:1,&quot;printer_id&quot;:2,&quot;role&quot;:&quot;PRIMARY&quot;}</code></pre>
+<p>HTTP 200:</p>
+<div class="code-label">JSON</div><pre><code>{&quot;status&quot;:&quot;assigned&quot;,&quot;line_id&quot;:1,&quot;printer_id&quot;:2}</code></pre>
+<p>Для интеграции задавайте существующие положительные ID и роль из конфигурации участка, обычно <code>PRIMARY</code>, <code>SECONDARY</code>, <code>SINGLE</code>. Обработчик не проверяет полноту/существование ссылок и не ограничивает словарь ролей. Первичный ключ привязки — пара <code>(line_id, printer_id)</code>: запись той же пары заменяет роль, запись принтера с другой линией <strong>не удаляет</strong> его предыдущую привязку. Не используйте метод как автоматическое «перемещение» принтера. Метод отвязки не реализован. Ошибки: GET — 500; POST — 400 JSON, 500 БД.</p>
+<h2 id="section-12-Принтеры-и-шаблоны">12 Принтеры и шаблоны</h2>
+<h3 id="section-12-1-Состояние-парка">12.1 Состояние парка</h3>
+<p><strong>GET <code>/api/printers</code></strong>, без параметров. HTTP 200:</p>
+<div class="code-label">JSON</div><pre><code>{
+  &quot;lines&quot;: [
+    {
+      &quot;id&quot;: 1,
+      &quot;name&quot;: &quot;Линия 1&quot;,
+      &quot;description&quot;: &quot;Участок фасовки&quot;,
+      &quot;is_active&quot;: true,
+      &quot;is_deleted&quot;: false,
+      &quot;printers&quot;: [],
+      &quot;scanners&quot;: []
+    }
+  ],
+  &quot;all_printers&quot;: [],
+  &quot;logs&quot;: []
+}</code></pre>
+<p><code>lines</code> содержит активные линии; <code>all_printers</code> — только активные принтеры, несмотря на название поля. Вложенные коллекции могут быть <code>null</code>. Каждый принтер — объединение конфигурации PrinterConfig и телеметрии PrinterState. Привязки и роль надёжнее получать отдельным <code>/api/assignments</code>: поля <code>role</code> у элементов этого ответа не заполняются чтением конфигураций.</p>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">Поля телеметрии принтера</th>
+<th scope="col">Тип</th>
+<th scope="col">Назначение</th>
+</tr></thead><tbody>
+<tr><td><code>status</code></td><td>string</td><td>Состояние драйвера/устройства, например <code>ГОТОВ</code>, <code>ПЕЧАТЬ</code>, <code>ОФФЛАЙН</code>, <code>INITIALIZING</code>; не закрытый enum</td></tr>
+<tr><td><code>ribbon</code>, <code>queue</code>, <code>speed</code>, <code>cur_count</code></td><td>string</td><td>Значения устройства; возможны пустые строки и <code>N/A</code>; смысл очереди зависит от драйвера</td></tr>
+<tr><td><code>cur_template</code></td><td>string</td><td>Текущий шаблон по телеметрии</td></tr>
+<tr><td><code>last_weight</code>, <code>last_printed_code</code></td><td>string, optional</td><td>Последний вес и код</td></tr>
+<tr><td><code>last_printed_index</code></td><td>integer, optional</td><td>Последний индекс печати</td></tr>
+<tr><td><code>last_printed_at</code></td><td>string</td><td>RFC3339 или нулевая дата</td></tr>
+<tr><td><code>LastTemplate</code>, <code>LastStaticHash</code></td><td>string</td><td>Служебные поля без JSON-тегов могут присутствовать; для интеграции игнорируйте</td></tr>
+</tbody></table></div>
+<p>Камеры в <code>lines[].scanners</code> объединяют ScannerConfig и состояние: <code>online</code> boolean; <code>last_heartbeat</code>, <code>last_read_at</code> — RFC3339; <code>last_code</code>, <code>last_error</code> — строки; <code>total_scans</code>, <code>good_scans</code>, <code>no_reads</code> — числовые счётчики драйвера. Счётчик текущей задачи в этом конкретном ответе называется <strong><code>GoodScansTask</code></strong> с заглавных букв, поскольку поле не имеет JSON-тега. Это отличается от <code>good_scans_task</code> в модели чтения.</p>
+<p><code>logs</code> — оперативный журнал в памяти: объекты строк <code>time</code>, <code>printer</code>, <code>event</code>. Полный журнал доступен в <code>/api/logs/history</code>. Ошибки 500 — чтение конфигураций, линий, привязок или камер.</p>
+<h3 id="section-12-2-Сохранение-принтера">12.2 Сохранение принтера</h3>
+<p><strong>POST <code>/api/printers/add</code></strong>. Сохранение и немедленная регистрация драйвера; это конфигурационный метод, не штатная часть каждой партии.</p>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">JSON</th>
+<th scope="col">Тип</th>
+<th scope="col">Назначение</th>
+</tr></thead><tbody>
+<tr><td><code>id</code></td><td>integer</td><td>0/отсутствует — создать; положительный — заменить конфигурацию по ID</td></tr>
+<tr><td><code>name</code>, <code>ip</code></td><td>string</td><td>Название и адрес подключения</td></tr>
+<tr><td><code>port</code></td><td>integer</td><td>Порт устройства; HTTP-обработчик не подставляет 9100</td></tr>
+<tr><td><code>driver_type</code></td><td>string</td><td>Поддерживаемый ключ драйвера из списка ниже</td></tr>
+<tr><td><code>is_active</code></td><td>boolean</td><td>Передавайте явно</td></tr>
+<tr><td><code>pumper_mode</code></td><td>string</td><td><code>fast_single</code> или <code>ribbon_buffer</code>; иначе используется fast_single</td></tr>
+<tr><td><code>buffer_limit</code></td><td>integer</td><td>При ≤ 0 сохраняется 30</td></tr>
+<tr><td><code>lead_loop</code></td><td>integer</td><td>При ≤ 0 — 5; положительное значение ограничивается лимитом буфера</td></tr>
+<tr><td><code>settings</code></td><td>object</td><td>JSON-настройки конкретного драйвера, по умолчанию <code>{}</code></td></tr>
+<tr><td><code>role</code>, <code>is_deleted</code></td><td>поля модели</td><td>Не используются данным сохранением для назначения/удаления; роль задаётся assignments</td></tr>
+</tbody></table></div>
+<div class="code-label">JSON</div><pre><code>{
+  &quot;id&quot;: 0,
+  &quot;name&quot;: &quot;Printer_1&quot;,
+  &quot;ip&quot;: &quot;192.168.1.50&quot;,
+  &quot;port&quot;: 7001,
+  &quot;driver_type&quot;: &quot;videojet&quot;,
+  &quot;is_active&quot;: true,
+  &quot;pumper_mode&quot;: &quot;fast_single&quot;,
+  &quot;buffer_limit&quot;: 30,
+  &quot;lead_loop&quot;: 5,
+  &quot;settings&quot;: {}
+}</code></pre>
+<p>HTTP 200: <code>{&quot;printer_id&quot;:2}</code>. Затем отдельным POST assignments задайте привязку. В обработчике этой версии распознаются <code>savema</code>, <code>videojet</code>, <code>valentine_nice</code>, <code>markem</code>, <code>markem_async</code>, <code>ext_server</code>, <code>nicelabel_http</code>, <code>bizerba</code>. Наличие TSC/Native в UI или пакета драйвера не означает поддержку ключа этим методом.</p>
+<p>Сначала конфигурация сохраняется в БД и лишь затем проверяется <code>driver_type</code>. Поэтому 400 «Неизвестный тип драйвера» может означать уже сохранённую конфигурацию без работающего драйвера. Регистрация менеджера выполняется без отдельной проверки <code>is_active</code> в этом обработчике; не считайте <code>is_active:false</code> надёжной командой остановки текущего соединения через этот метод.</p>
+<p>Сохранение — INSERT OR REPLACE. Передавайте полный объект, сохраняя необходимые <code>settings</code>: пропущенные параметры могут сброситься. Ошибки 400 — JSON/драйвер, 500 — БД. До изменения действующей конфигурации остановите затрагиваемые задачи согласованным способом.</p>
+<p>Для Bizerba ключи <code>settings</code>: <code>bcs_device</code> string; <code>capture_weight</code>, <code>record_gxnet</code>, <code>conveyor</code>, <code>explicit_gs_separator</code> boolean; <code>mode</code> string (<code>stream</code>, <code>stream_gt06_gt07</code>, <code>unique</code>); <code>mapping</code> object с <code>serial_field</code>, <code>crypto_field</code>, <code>gtin_field</code> string и <code>static_map</code> object string → string. Конкретные значения согласуются с BCS и макетом. API не гарантирует проверку совместимости этих настроек.</p>
+<h3 id="section-12-3-Список-шаблонов">12.3 Список шаблонов</h3>
+<p><strong>GET <code>/api/templates?printer_id=2</code></strong>. Query <code>printer_id</code> обязателен, integer; используйте &gt; 0. Ответ — массив строк имён, например <code>[&quot;CZDM.rox&quot;,&quot;LABEL_01&quot;]</code>; при <code>nil</code> от драйвера возможен <code>null</code>. Ошибки: 400 — ID не разобран, 404 — принтера нет в активном пуле, 500 — драйвер не вернул шаблоны.</p>
+<h3 id="section-12-4-Поля-шаблона">12.4 Поля шаблона</h3>
+<p><strong>GET <code>/api/template/fields?printer_id=2&amp;template=CZDM.rox</code></strong>. Query <code>printer_id</code> integer и непустой <code>template</code> string обязательны. Имя шаблона URL-кодируйте. Ответ — массив <strong>имён</strong>, например <code>[&quot;DM&quot;,&quot;Text01&quot;,&quot;Date01&quot;]</code>; типы, обязательность, координаты и значения полей API не описывает. При <code>nil</code> от драйвера возможен <code>null</code>. Ошибки 400/404/500 аналогично templates. Для двух принтеров линии доступность одного и того же макета и полей необходимо проверить на обоих устройствах.</p>
+<h2 id="section-13-Камеры-и-последние-чтения">13 Камеры и последние чтения</h2>
+<h3 id="section-13-1-Конфигурации-камер">13.1 Конфигурации камер</h3>
+<p><strong>GET <code>/api/scanners</code></strong>. Без фильтров. Возвращает все конфигурации, включая выключенные, в порядке <code>line_id</code>, <code>id</code>; пустой результат <code>[]</code>.</p>
+<p><strong>POST <code>/api/scanners</code></strong> создаёт/обновляет конфигурацию и запускает активный либо удаляет неактивный драйвер из менеджера:</p>
+<div class="code-label">JSON</div><pre><code>{
+  &quot;id&quot;: 0,
+  &quot;line_id&quot;: 1,
+  &quot;name&quot;: &quot;Camera_1&quot;,
+  &quot;driver_type&quot;: &quot;tcp_camera&quot;,
+  &quot;address&quot;: &quot;192.168.1.60&quot;,
+  &quot;port&quot;: 3000,
+  &quot;role&quot;: &quot;INLINE_VERIFIER&quot;,
+  &quot;target_device_id&quot;: 2,
+  &quot;settings_json&quot;: &quot;{}&quot;,
+  &quot;is_active&quot;: true
+}</code></pre>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">JSON</th>
+<th scope="col">Тип</th>
+<th scope="col">Ограничение</th>
+</tr></thead><tbody>
+<tr><td><code>id</code></td><td>integer</td><td>0 — создать, положительный — обновить существующий</td></tr>
+<tr><td><code>line_id</code></td><td>integer &gt; 0</td><td>Обязателен</td></tr>
+<tr><td><code>name</code>, <code>address</code></td><td>string</td><td>Непустые после TrimSpace</td></tr>
+<tr><td><code>driver_type</code></td><td>string</td><td>Обязательно <code>tcp_camera</code></td></tr>
+<tr><td><code>port</code></td><td>integer</td><td>0..65535; 0 хранится как NULL, пригодность такого подключения проверяет драйвер</td></tr>
+<tr><td><code>role</code></td><td>string</td><td><code>INLINE_VERIFIER</code>, <code>AUDIT_CHECK</code>, <code>AGGREGATOR</code>; значение нормализуется в верхний регистр</td></tr>
+<tr><td><code>target_device_id</code></td><td>integer &gt; 0, optional</td><td>Обязателен для INLINE_VERIFIER, иначе может отсутствовать/null</td></tr>
+<tr><td><code>settings_json</code></td><td>string</td><td>Именно <strong>строка с JSON</strong>, в отличие от printer.settings; пустая строка заменяется на <code>{}</code>; синтаксис JSON проверяется</td></tr>
+<tr><td><code>is_active</code></td><td>boolean</td><td>Передавайте явно; false останавливает зарегистрированную камеру</td></tr>
+</tbody></table></div>
+<p>В GET также есть <code>is_deleted</code> boolean, <code>created_at</code>, <code>updated_at</code> string; флаг удаления этим сохранением не реализован. Полная проверка существования линии/принадлежности принтера линии не выполняется в нормализаторе — согласованность ссылок проверяйте в интеграции.</p>
+<p>HTTP 200: <code>{&quot;status&quot;:&quot;saved&quot;,&quot;scanner_id&quot;:3}</code>. Ошибки POST: 400 — JSON, неподдерживаемый драйвер, валидация или сохранение (в том числе несуществующий ID обновления); 500 — не удалось остановить драйвер после сохранения. Ошибка GET: 500.</p>
+<h3 id="section-13-2-Последние-чтения-камеры">13.2 Последние чтения камеры</h3>
+<p><strong>GET <code>/api/scanners/reads?scanner_id=3&amp;limit=100</code></strong>.</p>
+<p><code>scanner_id</code>: обязательно integer &gt; 0. <code>limit</code>: необязательно integer, диапазон 1..500; отсутствующее, нечисловое, ≤ 0 или &gt; 500 заменяется на <strong>100</strong>, а не обрезается до 500.</p>
+<p>Результат — массив ScannerRead из раздела 9, новые записи первыми (<code>id DESC</code>); пустой массив <code>[]</code>. Читается активная база кодов, записи <code>no_read</code> исключаются. Фильтров task_id, даты, offset нет. Ошибки 400 — ID камеры, 500 — БД. Несуществующий положительный scanner_id сам по себе не даёт 404, результат может быть пустым.</p>
+<h2 id="section-14-Диагностика-и-мониторинг">14 Диагностика и мониторинг</h2>
+<h3 id="section-14-1-Версия-сервера">14.1 Версия сервера</h3>
+<p><strong>GET <code>/api/system/info</code></strong>, без параметров:</p>
+<div class="code-label">JSON</div><pre><code>{
+  &quot;brand&quot;: {&quot;name&quot;:&quot;AstraPrint&quot;,&quot;vendor&quot;:&quot;Example&quot;,&quot;support_url&quot;:&quot;&quot;},
+  &quot;build&quot;: {&quot;version&quot;:&quot;dev&quot;,&quot;git_commit&quot;:&quot;unknown&quot;,&quot;build_date&quot;:&quot;unknown&quot;,&quot;go_version&quot;:&quot;go1.26.0&quot;},
+  &quot;schema_version&quot;: 1
+}</code></pre>
+<p>Все вложенные значения — строки, <code>schema_version</code> integer. Пример не фиксирует действительные значения бренда/схемы сервера. <code>schema_version</code> — версия мастер-схемы БД, не версия протокола HTTP. Version/commit сохраняйте в журнале интеграции. В коде нет отдельного API version negotiation.</p>
+<h3 id="section-14-2-Живой-обзор">14.2 Живой обзор</h3>
+<p><strong>GET <code>/api/dashboard/live</code></strong>, без параметров. HTTP 200: объект <code>timestamp</code> string RFC3339; <code>summary</code> object; <code>lines</code> array/null; <code>printers</code> object; <code>logs</code> array/null.</p>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">Раздел</th>
+<th scope="col">Поля и смысл</th>
+</tr></thead><tbody>
+<tr><td><code>summary</code></td><td><code>total_lines</code>, <code>active_tasks</code>, <code>idle_lines</code>, <code>printers_offline</code>, <code>total_printers</code> — integer</td></tr>
+<tr><td><code>lines[]</code></td><td><code>line_id</code> integer, <code>line_name</code>/<code>description</code> string, <code>is_active</code> boolean, <code>printers</code> array of integer или null, <code>current_task</code> объект active-задачи либо null, <code>status</code> string</td></tr>
+<tr><td><code>printers</code></td><td>Словарь по строковым JSON-ключам ID, например <code>&quot;2&quot;</code>; содержит только активные устройства</td></tr>
+<tr><td><code>printers.*</code></td><td><code>id</code>, <code>port</code> integer; <code>is_active</code> boolean; <code>name</code>, <code>ip</code>, <code>driver_type</code>, <code>status</code>, <code>ribbon</code>, <code>queue_free</code>, <code>cur_count</code>, <code>cur_template</code> string</td></tr>
+<tr><td><code>logs[]</code></td><td>Оперативные строковые <code>time</code>, <code>printer</code>, <code>event</code></td></tr>
+</tbody></table></div>
+<p>У простаивающей линии <code>status</code> равен <strong><code>IDLE</code></strong> в верхнем регистре; при задаче берётся её фактический <code>active</code>/<code>ready</code>. <code>queue_free</code> копируется из строкового поля Queue драйвера; по названию ключа нельзя гарантировать единицы и трактовку для всех устройств. <code>total_printers</code> учитывает полученные конфигурации, включая выключенные; словарь <code>printers</code> — только активные. Определение offline здесь ограничено поиском <code>ОФФЛАЙН</code> или точным <code>INITIALIZING</code>; не считайте счётчик универсальным распознавателем всех ошибок. Ошибки 500 — построение обзора.</p>
+<h3 id="section-14-3-История-телеметрии">14.3 История телеметрии</h3>
+<p><strong>GET <code>/api/stats?printer_id=2&amp;limit=100</code></strong>.</p>
+<p><code>printer_id</code> — integer, задавайте явно &gt; 0; при ошибке разбора текущий обработчик подставляет 0. <code>limit</code> — integer &gt; 0, по умолчанию 100, верхняя граница не задана. Проверки HTTP-метода в обработчике нет; клиенту следует использовать GET.</p>
+<p>Ответ — массив объектов строк <code>time</code>, <code>count</code>, <code>ribbon</code>, <code>status</code>, <code>template</code>, сортировка по времени по убыванию; пустой результат может быть <code>null</code>. <code>count</code> — телеметрия устройства, а не счётчик конкретной партии. Ошибка 500 — БД.</p>
+<h3 id="section-14-4-Журнал-событий">14.4 Журнал событий</h3>
+<p><strong>GET <code>/api/logs/history</code></strong> с необязательными query:</p>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">Параметр</th>
+<th scope="col">Тип</th>
+<th scope="col">Правило</th>
+</tr></thead><tbody>
+<tr><td><code>line_id</code></td><td>integer &gt; 0</td><td>Фильтр линии; некорректное значение игнорируется</td></tr>
+<tr><td><code>printer_id</code></td><td>integer &gt; 0</td><td>Фильтр принтера; некорректное значение игнорируется</td></tr>
+<tr><td><code>type</code></td><td>string</td><td>Приводится к нижнему регистру, точное сравнение event_type; обычно info, warn/warning, error, success</td></tr>
+<tr><td><code>date_from</code></td><td>string</td><td>RFC3339, <code>YYYY-MM-DD HH:MM:SS</code> либо <code>YYYY-MM-DD</code>; ошибочное значение игнорируется</td></tr>
+<tr><td><code>date_to</code></td><td>string</td><td>Те же форматы; дата без времени дополняется 23:59:59</td></tr>
+<tr><td><code>limit</code></td><td>integer &gt; 0</td><td>Фактический предел по умолчанию 100, верхняя граница не задана</td></tr>
+<tr><td><code>offset</code></td><td>integer ≥ 0</td><td>Смещение; некорректное значение игнорируется</td></tr>
+</tbody></table></div>
+<div class="code-label">JSON</div><pre><code>{
+  &quot;status&quot;: &quot;ok&quot;,
+  &quot;count&quot;: 1,
+  &quot;filter&quot;: {
+    &quot;line_id&quot;: 1,
+    &quot;printer_id&quot;: 0,
+    &quot;event_type&quot;: &quot;error&quot;,
+    &quot;date_from&quot;: &quot;0001-01-01T00:00:00Z&quot;,
+    &quot;date_to&quot;: &quot;0001-01-01T00:00:00Z&quot;,
+    &quot;limit&quot;: 0,
+    &quot;offset&quot;: 0
+  },
+  &quot;items&quot;: [
+    {&quot;id&quot;:900,&quot;timestamp&quot;:&quot;2026-11-17T08:00:00Z&quot;,&quot;line_id&quot;:1,&quot;line_name&quot;:&quot;Линия 1&quot;,&quot;printer_id&quot;:2,&quot;printer_name&quot;:&quot;Printer_1&quot;,&quot;event_type&quot;:&quot;error&quot;,&quot;message&quot;:&quot;ПОТЕРЯ СВЯЗИ&quot;}
+  ]
+}</code></pre>
+<p><code>count</code> — количество элементов <strong>этой страницы</strong>, не общее количество по фильтру. <code>items</code> при отсутствии событий — <code>[]</code>; необязательные ID/имена могут отсутствовать. Сортировка по <code>id DESC</code>. В <code>filter.limit</code> может вернуться 0, хотя хранилище применило предел 100: обработчик возвращает исходный фильтр. При выгрузке нескольких страниц новые события сдвигают offset, возможны повторы; дедуплицируйте по ID.</p>
+<p>При подготовке SQL-фильтра дата форматируется без смещения зоны. Во избежание неоднозначности согласуйте часовую базу БД и предварительно приводите даты к ней; передача <code>+03:00</code> сама по себе не гарантирует пересчёт к UTC. Ошибки 500 — БД; неправильные фильтры обычно не приводят к 400 и могут расширить результат.</p>
+<h2 id="section-15-Состояния-и-семантика-результатов">15 Состояния и семантика результатов</h2>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">Сущность</th>
+<th scope="col">Состояние</th>
+<th scope="col">Интерпретация</th>
+</tr></thead><tbody>
+<tr><td>Задача</td><td><code>ready</code></td><td>Подготовленная запись; входит в поиск активных</td></tr>
+<tr><td>Задача</td><td><code>active</code></td><td>Активна по записи сервиса; не обязательно сейчас печатает</td></tr>
+<tr><td>Задача</td><td><code>stopped</code></td><td>Подана команда остановки и изменён статус</td></tr>
+<tr><td>Задача</td><td><code>failed</code></td><td>Сбой подготовки, например ошибка макета/сеанса</td></tr>
+<tr><td>Задача</td><td><code>completed</code></td><td>Состояние определено и учитывается stop/pumper, но отдельного HTTP-метода завершения и гарантированного автоматического перехода при 100% в исследованном пути нет</td></tr>
+<tr><td>Задача</td><td><code>created</code></td><td>Константа модели; обычный create записывает ready, затем active</td></tr>
+<tr><td>Код</td><td><code>pending</code></td><td>Ожидает выдачи в принтер</td></tr>
+<tr><td>Код</td><td><code>in_buffer</code></td><td>Назначен в буфер, печать ещё не подтверждена</td></tr>
+<tr><td>Код</td><td><code>printed</code></td><td>Учтён как отпечатанный; проверка камерой — отдельный процесс</td></tr>
+<tr><td>Чтение</td><td><code>unmatched</code></td><td>Успешное чтение записано без гарантии связи с task_codes</td></tr>
+</tbody></table></div>
+<p>Сравнение <code>printed_count == total_codes</code> не переводит задачу в закрытую само по себе и не доказывает считывание всех упаковок. Корреляция трёх сущностей должна храниться в 1С: документ/партия → task_id; строка/код 1С → ext_id и code; результаты сервиса → локальное состояние обмена.</p>
+<h2 id="section-16-Ошибки-повторы-и-восстановление">16 Ошибки повторы и восстановление</h2>
+<div class="table-wrap"><table><thead><tr>
+<th scope="col">HTTP / ситуация</th>
+<th scope="col">Действие 1С</th>
+</tr></thead><tbody>
+<tr><td>200</td><td>Разобрать тело ожидаемой формы, затем проверить смысловые поля, предупреждения и счётчики</td></tr>
+<tr><td>400</td><td>Исправить параметры/JSON или обработать уже остановленное состояние; автоматический повтор без изменения причины не помогает</td></tr>
+<tr><td>404</td><td>Проверить ID/ресурс и контекст; для паспорта возможна замаскированная ошибка БД</td></tr>
+<tr><td>405</td><td>Исправить HTTP-метод; в теле обычно <code>error</code></td></tr>
+<tr><td>409</td><td>Проверить active по линии и состояние принтеров; не останавливать чужую задачу автоматически</td></tr>
+<tr><td>422</td><td>Исправить формат конкретного кода; индекс ошибки в append отсчитывается с 0</td></tr>
+<tr><td>500</td><td>Сохранить тело и запрос; определить, не было ли частичного эффекта, прежде чем повторять изменяющую операцию</td></tr>
+<tr><td>503</td><td>Принтер не готов; восстановить состояние оборудования и повторить подготовку после проверки задачи</td></tr>
+<tr><td>Тайм-аут / обрыв</td><td>Результат неизвестен: сервер мог уже записать данные и выполнить команды</td></tr>
+</tbody></table></div>
+<p>Рекомендуемый клиентский тайм-аут на старте наладки — 30 секунд с возможностью настройки; это не обещание времени ответа сервиса. Для чтения применяйте ограниченные повторы с задержкой. Для create, append, stop и конфигурации используйте восстановление по состоянию, а не универсальный повтор POST.</p>
+<p>После потерянного ответа append получите полный список кодов задачи и сравните <strong>содержимое отправленной порции</strong> с результатом по точным нормализованным кодам и <code>ext_id</code>. Если все коды уже присутствуют с ожидаемыми внешними ID, фиксируйте доставку этой порции без повторной загрузки. Если ничего нет и состояние задачи допускает загрузку, повтор допустим после проверки. Если результат смешанный или IDs расходятся, остановите автоматическое восстановление и выполните сверку. Одна текущая транзакция атомарна, но смешанный результат может появиться из-за предыдущих запросов, параллельного отправителя или чтения другого шарда.</p>
+<p>Не используйте один <code>ext_id</code> или <code>rnd_text</code> как серверную защиту от повторов. Сервер не предоставляет Idempotency-Key, отдельный ID порции, квитанцию её состояния, курсор выгрузки или callback/webhook в 1С.</p>
+<h2 id="section-17-Пример-HTTP-обмена-на-языке-1С">17 Пример HTTP-обмена на языке 1С</h2>
+<p>Ниже пример для серверного общего модуля 1С 8.3 с поддержкой JSON. Адрес, порт, тайм-аут, реквизиты корреляции и политику повторов вынесите в настройки интеграции. Пример иллюстрирует обращения без внешнего прокси, авторизации и TLS. Он не исполнялся в платформе 1С в рамках подготовки документа; проверьте на вашей версии платформы и тестовой установке.</p>
+<div class="code-label">BSL</div><pre><code>Функция ВызватьAstraPrint(Метод, Ресурс, Данные = Неопределено) Экспорт
+
+    Соединение = Новый HTTPСоединение(&quot;dbs06&quot;, 8080, , , , 30);
+    Запрос = Новый HTTPЗапрос(Ресурс);
+    Запрос.Заголовки.Вставить(&quot;Accept&quot;, &quot;application/json&quot;);
+
+    Если Данные &lt;&gt; Неопределено Тогда
+        Запись = Новый ЗаписьJSON;
+        Запись.УстановитьСтроку();
+        ЗаписатьJSON(Запись, Данные);
+        ТелоЗапроса = Запись.Закрыть();
+        Запрос.Заголовки.Вставить(
+            &quot;Content-Type&quot;, &quot;application/json; charset=utf-8&quot;);
+        Запрос.УстановитьТелоИзСтроки(
+            ТелоЗапроса, КодировкаТекста.UTF8);
+    КонецЕсли;
+
+    // Транспортное исключение означает неизвестный результат POST.
+    Ответ = Соединение.ВызватьHTTPМетод(Метод, Запрос);
+    ТелоОтвета = Ответ.ПолучитьТелоКакСтроку(КодировкаТекста.UTF8);
+
+    Если Ответ.КодСостояния &lt;&gt; 200 Тогда
+        ВызватьИсключение &quot;AstraPrint HTTP &quot;
+            + Строка(Ответ.КодСостояния) + &quot;: &quot; + ТелоОтвета;
+    КонецЕсли;
+
+    Чтение = Новый ЧтениеJSON;
+    Чтение.УстановитьСтроку(ТелоОтвета);
+    // Ложь: объекты JSON преобразуются в Структура.
+    Результат = ПрочитатьJSON(Чтение, Ложь);
+    Чтение.Закрыть();
+    Возврат Результат;
+
+КонецФункции</code></pre>
+<p>Создание задачи — пример кода, вызываемый только при подготовленной тестовой линии:</p>
+<div class="code-label">BSL</div><pre><code>Поля = Новый Структура;
+Поля.Вставить(&quot;Text01&quot;, &quot;ПАРТИЯ 000123&quot;);
+Поля.Вставить(&quot;Date01&quot;, &quot;17.11.2026&quot;);
+
+Данные = Новый Структура;
+Данные.Вставить(&quot;template_name&quot;, &quot;CZDM.rox&quot;);
+Данные.Вставить(&quot;dynamic_field_name&quot;, &quot;DM&quot;);
+Данные.Вставить(&quot;static_fields&quot;, Поля);
+Данные.Вставить(&quot;rnd_text&quot;, &quot;1C:ProductionOrder:000123&quot;);
+
+Результат = ВызватьAstraPrint(
+    &quot;POST&quot;, &quot;/api/task/create?line_id=1&quot;, Данные);
+ИдентификаторЗадачи = Результат.task_id;
+// Здесь сохраните task_id и исходные параметры в регистре обмена 1С.</code></pre>
+<p>Передача порции и чтение состояния:</p>
+<div class="code-label">BSL</div><pre><code>Коды = Новый Массив;
+СтрокаКода = Новый Структура;
+СтрокаКода.Вставить(&quot;code&quot;,
+    &quot;0104600840749372215ABCDE&quot; + Символ(29) + &quot;93ABCD&quot;);
+СтрокаКода.Вставить(&quot;ext_id&quot;, &quot;000123-000001&quot;);
+Коды.Добавить(СтрокаКода);
+Порция = Новый Структура(&quot;codes&quot;, Коды);
+
+// Порцию и её состав нужно сохранить в журнале ДО отправки.
+ИД = Формат(ИдентификаторЗадачи, &quot;ЧГ=0&quot;);
+Квитанция = ВызватьAstraPrint(
+    &quot;POST&quot;, &quot;/api/task/append?task_id=&quot; + ИД, Порция);
+Состояние = ВызватьAstraPrint(
+    &quot;GET&quot;, &quot;/api/task/info?task_id=&quot; + ИД);
+
+// Квитанция.count подтверждает приём, не факт печати.
+// Состояние.printed_count и выгрузка кодов нужны для учёта результата.</code></pre>
+<p>Нормализация ответа active:</p>
+<div class="code-label">BSL</div><pre><code>ОтветActive = ВызватьAstraPrint(&quot;GET&quot;, &quot;/api/task/active?line_id=1&quot;);
+Если ТипЗнч(ОтветActive) = Тип(&quot;Массив&quot;) Тогда
+    АктивныеЗадачи = ОтветActive;
+ИначеЕсли ТипЗнч(ОтветActive) = Тип(&quot;Структура&quot;) Тогда
+    Если Не ОтветActive.Свойство(&quot;tasks&quot;, АктивныеЗадачи) Тогда
+        ВызватьИсключение &quot;Неожиданный формат ответа active&quot;;
+    КонецЕсли;
+Иначе
+    ВызватьИсключение &quot;Неожиданный тип ответа active&quot;;
+КонецЕсли;</code></pre>
+<p>Числовой ID в URL форматируйте без разделителей групп. Для <code>dm</code> и <code>template</code> используйте функцию кодирования компонента URL, принятую в вашей конфигурации; не подставляйте полный код через простую конкатенацию без экранирования. В рабочих модулях журналируйте HTTP-код, метод, ресурс, длительность, номер порции, task_id и rnd_text, а обработку транспортных исключений выполняйте отдельно от ошибок бизнес-контракта.</p>
+<h2 id="section-18-Контрольный-список-внедрения">18 Контрольный список внедрения</h2>
+<ol><li>Зафиксировать сборку <code>/api/system/info</code>, режим хранения и параметр GS1-валидации.</li><li>Согласовать линию, принтеры, камеры, макет, динамическое поле и статические поля для каждого участка.</li><li>Проверить на тестовой установке create → append → info → stop → обе выгрузки.</li><li>Проверить пустой active, null-коллекции, неверные ID, оффлайн принтер и ошибку шаблона.</li><li>Проверить GS, кавычки/спецсимволы в кодах, ведущие нули, Unicode статических полей и форматы дат.</li><li>Проверить повтор кода внутри порции и повтор всей порции: результат должен быть обработан без дублирования учёта в 1С.</li><li>Смоделировать потерю ответа create/append/stop и проверить восстановление по состоянию.</li><li>Проверить чтения постороннего кода, повторный скан, отсутствие камеры и несовпадение счётчиков.</li><li>Согласовать единицы веса и сопоставление ext_id с кодом/строкой 1С.</li><li>Проверить своевременную выгрузку закрытой задачи и доступ к старым данным при смене месяца.</li><li>Исключить параллельную загрузку/остановку одной задачи и случайный вызов конфигурационных методов из регламентного обмена.</li><li>Сохранить в 1С исходные запросы, квитанции, контрольные срезы результатов и сведения о версии сервера.</li></ol>
+<h2 id="section-19-Источники-и-границы-проверки">19 Источники и границы проверки</h2>
+<p>Точки сверки в репозитории: <code>internal/api/router.go</code> — список путей; <code>handlers_tasks.go</code> — операции задачи и выгрузки; <code>handlers_printers.go</code> — принтеры, шаблоны и журналы; <code>handlers_lines.go</code> — линии/привязки; <code>handlers_scanners.go</code> — камеры; <code>handlers_system.go</code> — версия; <code>internal/models/models.go</code> — типы JSON; <code>internal/storage/storage.go</code> и <code>scanners.go</code> — выборки, фильтры, уникальность и сохранение; <code>internal/core/marking/gs1.go</code> — нормализация; <code>internal/core/scanner_manager.go</code> — учёт чтений.</p>
+<p>Документация не заявляет проверку изменяющих операций на производственном сервере и не заменяет приёмку интеграции с конкретными моделями оборудования. Неописанные параметры не следует считать поддержанными: большинство обработчиков игнорирует неизвестные поля/параметры, а не отклоняет их.</p></main><footer>Редакция от 17 ноября 2026 года</footer></body></html>
