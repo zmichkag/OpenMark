@@ -200,7 +200,7 @@ func (d *NiceLabelDriver) SelectTemplate(template string, staticFields map[strin
 		d.closeConnNoLock()
 		return fmt.Errorf("сбой отправки FMB: %w", err)
 	}
-	time.Sleep(30 * time.Millisecond)
+	time.Sleep(15 * time.Millisecond)
 
 	// --- ШАГ 2: Записываем дату производства в поле 18 (BM[18]) ---
 	if dateProd != "" {
@@ -211,7 +211,7 @@ func (d *NiceLabelDriver) SelectTemplate(template string, staticFields map[strin
 			d.closeConnNoLock()
 			return fmt.Errorf("сбой отправки BM[18]: %w", err)
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 
 	// --- ШАГ 3: Записываем дату годности в поле 19 (BM[19]) ---
@@ -223,7 +223,7 @@ func (d *NiceLabelDriver) SelectTemplate(template string, staticFields map[strin
 			d.closeConnNoLock()
 			return fmt.Errorf("сбой отправки BM[19]: %w", err)
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 
 	// --- ШАГ 4: Записываем текстовое поле 21 (BM[21]) ---
@@ -235,7 +235,7 @@ func (d *NiceLabelDriver) SelectTemplate(template string, staticFields map[strin
 			d.closeConnNoLock()
 			return fmt.Errorf("сбой отправки BM[21]: %w", err)
 		}
-		time.Sleep(15 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond)
 	}
 
 	// --- ШАГ 5: Первичный взвод в режим ожидания датчика (FBC) ---
