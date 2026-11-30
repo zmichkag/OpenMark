@@ -209,8 +209,6 @@ func (d *NativeDriver) stopReaderNoLock() {
 }
 
 func (d *NativeDriver) startReaderNoLock(conn net.Conn) {
-	d.stopReaderNoLock()
-
 	stopCh := make(chan struct{})
 	d.stopChan = stopCh
 
