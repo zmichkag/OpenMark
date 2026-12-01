@@ -51,7 +51,11 @@ type TaskProcessor struct {
 	activeTasks map[int]bool
 }
 
-func (tp *TaskProcessor) StartPumping(lineID int, taskID int) {
+func (tp *TaskProcessor) StartPumping(ctx context.Context, lineID int, taskID int) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	tp.activeMu.Lock()
 	if tp.activeTasks == nil {
 		tp.activeTasks = make(map[int]bool)
@@ -73,7 +77,6 @@ func (tp *TaskProcessor) StartPumping(lineID int, taskID int) {
 		return
 	}
 
-	ctx := context.Background()
 	hasSpecializedDriver := false
 
 	for _, pCfg := range printers {
