@@ -431,6 +431,9 @@ func (d *NativeDriver) handleSingleFrame(frame string) {
 	defer d.mu.Unlock()
 
 	frame = strings.TrimLeft(frame, "\x00\x01")
+	if strings.TrimSpace(frame) == "" {
+		return
+	}
 
 	if strings.Contains(frame, "Error") ||
 		strings.Contains(frame, "Fehler") ||
@@ -468,6 +471,9 @@ func (d *NativeDriver) handleSingleFrame(frame string) {
 		strings.Contains(frame, "Подожди") ||
 		strings.Contains(frame, "Warten")
 
+	isStoppedState := strings.Contains(frame, "Stop") ||
+		strings.Contains(frame, "Стоп")
+
 	hasCounter := false
 	curPrinted := 0
 	if matches := tdPrintedRegex.FindStringSubmatch(frame); len(matches) >= 2 {
@@ -475,6 +481,32 @@ func (d *NativeDriver) handleSingleFrame(frame string) {
 			hasCounter = true
 			curPrinted = val
 		}
+	}
+
+	hasTemplate := d.curTemplate != "" && strings.Contains(frame, d.curTemplate)
+	// Промежуточный кадр очистки экрана между заданиями: есть R и D, но нет цифр
+	hasEmptyRD := strings.Contains(frame, "R") && strings.Contains(frame, "D") && !hasCounter
+
+	// 1. Смена задания в очереди: принтер очистил экран перед следующей этикеткой
+	if hasEmptyRD && !isPrintState && !isWaitState && !isStoppedState {
+		if d.inPrintCycle && d.cycleCounted == 0 {
+			d.addPrinted(1, "TD-NextJob(blind)")
+		}
+		d.inPrintCycle = false
+		d.cycleCounted = 0
+		d.lastTDPrinted = 0
+		return
+	}
+
+	// 2. Выход с экрана активного макета на домашний экран (любой язык и модель)
+	if d.curTemplate != "" && !hasTemplate && !hasEmptyRD && !isPrintState && !isWaitState && !isStoppedState && !hasCounter {
+		if d.inFlight > 0 {
+			d.addPrinted(d.inFlight, "TD-LeftTemplate")
+		}
+		d.inPrintCycle = false
+		d.cycleCounted = 0
+		d.lastTDPrinted = 0
+		return
 	}
 
 	if hasCounter {
