@@ -171,7 +171,7 @@ func runApp(ctx context.Context, port int, dataDir string, mode storage.StorageM
 			taskID, _ := strconv.Atoi(fmt.Sprintf("%v", taskMap["task_id"]))
 			lineID, _ := strconv.Atoi(fmt.Sprintf("%v", taskMap["line_id"]))
 			if taskID > 0 && lineID > 0 {
-				taskProcessor.StartPumping(lineID, taskID)
+				taskProcessor.StartPumping(context.Background(), lineID, taskID)
 			}
 		}
 	}

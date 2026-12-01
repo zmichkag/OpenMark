@@ -226,7 +226,7 @@ func (s *Server) handleTaskAppend(w http.ResponseWriter, r *http.Request) {
 
 	lineID, err := s.store.GetLineIDByTask(taskID)
 	if err == nil {
-		s.taskProcessor.StartPumping(lineID, taskID)
+		s.taskProcessor.StartPumping(context.Background(), lineID, taskID)
 	}
 
 	rndText, _ := s.store.GetRndTextByTask(taskID)
