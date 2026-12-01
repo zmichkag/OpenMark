@@ -13,7 +13,8 @@ import (
 	"time"
 )
 
-var tdPrintedRegex = regexp.MustCompile(`(?i)(?:напечатано|printed:?|gedruckt:?|\b[СD])\s*(\d{1,6})`)
+var tdPrintedRegex = regexp.MustCompile(`(?i)(?:напечатано|printed:?|gedruckt:?|\b[СCDРД])\s*(\d{1,6})`)
+var emptyCounterPairRegex = regexp.MustCompile(`(?i)(?:\bR\b[^\d\r\n]{1,12}\bD\b|\bР\b[^\d\r\n]{1,12}\bД\b)`)
 
 type NativeDriver struct {
 	ID          int
@@ -484,10 +485,10 @@ func (d *NativeDriver) handleSingleFrame(frame string) {
 	}
 
 	hasTemplate := d.curTemplate != "" && strings.Contains(frame, d.curTemplate)
-	// Промежуточный кадр очистки экрана между заданиями: есть R и D, но нет цифр
-	hasEmptyRD := strings.Contains(frame, "R") && strings.Contains(frame, "D") && !hasCounter
+	// Промежуточный кадр очистки счётчиков между заданиями: есть пара R..D или Р..Д без цифр
+	hasEmptyRD := !hasCounter && emptyCounterPairRegex.MatchString(frame)
 
-	// 1. Смена задания в очереди: принтер очистил экран перед следующей этикеткой
+	// 1. Смена задания в очереди: принтер очистил счётчики перед следующей этикеткой
 	if hasEmptyRD && !isPrintState && !isWaitState && !isStoppedState {
 		if d.inPrintCycle && d.cycleCounted == 0 {
 			d.addPrinted(1, "TD-NextJob(blind)")
