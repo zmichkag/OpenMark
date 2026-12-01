@@ -1057,7 +1057,18 @@ func (s *Store) SetTaskStatus(taskID int, status models.TaskState) error {
 	return err
 }
 
+var ErrStoreClosed = errors.New("storage is closed")
+
+func (s *Store) isClosed() bool {
+	s.closeMu.Lock()
+	defer s.closeMu.Unlock()
+	return s.closed || s.db == nil
+}
+
 func (s *Store) GetTaskStatus(taskID int) (string, error) {
+	if s.isClosed() {
+		return "", ErrStoreClosed
+	}
 	var status string
 	err := s.db.QueryRow("SELECT status FROM tasks WHERE id = ?", taskID).Scan(&status)
 	return status, err
