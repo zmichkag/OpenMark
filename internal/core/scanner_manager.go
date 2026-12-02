@@ -45,8 +45,22 @@ type ScannerManager struct {
 	store    *storage.Store
 	scanners map[int]Scanner
 	configs  map[int]models.ScannerConfig
+	onScan   ScanHook
 	wg       sync.WaitGroup
 }
+
+// ScanVerdict — классифицированный исход считывания для контура верификации (LineGuard).
+type ScanVerdict string
+
+const (
+	VerdictOK        ScanVerdict = "ok"
+	VerdictNoRead    ScanVerdict = "no_read"
+	VerdictDuplicate ScanVerdict = "duplicate"
+	VerdictForeign   ScanVerdict = "foreign"
+)
+
+// ScanHook вызывается менеджером сканеров при каждом значимом событии камеры.
+type ScanHook func(cfg models.ScannerConfig, event ScanEvent, read *models.ScannerRead, verdict ScanVerdict)
 
 // NewScannerManager создает экземпляр менеджера сканеров
 func NewScannerManager(store *storage.Store) *ScannerManager {
@@ -54,6 +68,23 @@ func NewScannerManager(store *storage.Store) *ScannerManager {
 		store:    store,
 		scanners: make(map[int]Scanner),
 		configs:  make(map[int]models.ScannerConfig),
+	}
+}
+
+// SetScanHook регистрирует обработчик событий сканирования (например, LineGuard).
+func (manager *ScannerManager) SetScanHook(hook ScanHook) {
+	manager.mu.Lock()
+	manager.onScan = hook
+	manager.mu.Unlock()
+}
+
+func (manager *ScannerManager) emitHook(cfg models.ScannerConfig, event ScanEvent, read *models.ScannerRead, verdict ScanVerdict) {
+	manager.mu.RLock()
+	hook := manager.onScan
+	manager.mu.RUnlock()
+
+	if hook != nil {
+		hook(cfg, event, read, verdict)
 	}
 }
 
@@ -85,13 +116,28 @@ func (manager *ScannerManager) RemoveScanner(scannerID int) error {
 	return scanner.Close()
 }
 
-// consume вычитывает события из канала сканера и сохраняет в БД только успешные чтения.
+// consume вычитывает события из канала сканера, фиксирует в БД с учётом trigger_mode
+// и передаёт вердикт в контур верификации.
 func (manager *ScannerManager) consume(config models.ScannerConfig, scanner Scanner) {
 	defer manager.wg.Done()
+	triggerMode := config.GetTriggerMode()
+
 	for event := range scanner.Events() {
 		if event.IsNoRead {
+			// В режиме FreeRun пустые кадры между пачками не пишем в БД и не считаем браком.
+			if triggerMode == models.TriggerModeFreeRun {
+				continue
+			}
+
+			// В режиме Hardware каждый NoRead — реальный пропуск под датчиком.
+			read, err := manager.store.RecordScannerNoRead(config, event.RawData, event.Timestamp)
+			if err != nil {
+				slog.Error("Ошибка фиксации NoRead сканера", "scanner", config.Name, "err", err)
+			}
+			manager.emitHook(config, event, read, VerdictNoRead)
 			continue
 		}
+
 		read, err := manager.store.RecordScannerRead(config, event.Code, event.RawData, event.Timestamp)
 		if err != nil {
 			slog.Error("Ошибка фиксации чтения сканера", "scanner", config.Name, "err", err)
@@ -102,6 +148,7 @@ func (manager *ScannerManager) consume(config models.ScannerConfig, scanner Scan
 			"task_id", read.TaskID,
 			"match_status", read.MatchStatus,
 		)
+		manager.emitHook(config, event, read, VerdictOK)
 	}
 }
 
