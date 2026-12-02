@@ -228,6 +228,33 @@ func ResolveKeyFromMap(fMap map[string]string, sourceKey string) string {
 	return sourceKey
 }
 
+type ScannerTriggerMode string
+
+const (
+	TriggerModeFreeRun  ScannerTriggerMode = "freerun"
+	TriggerModeHardware ScannerTriggerMode = "hardware"
+)
+
+// GetTriggerMode извлекает trigger_mode из settings_json.
+// По умолчанию возвращает "freerun"
+func (s *ScannerConfig) GetTriggerMode() ScannerTriggerMode {
+	if strings.TrimSpace(s.SettingsJSON) == "" {
+		return TriggerModeFreeRun
+	}
+	var raw struct {
+		TriggerMode string `json:"trigger_mode"`
+	}
+	if err := json.Unmarshal([]byte(s.SettingsJSON), &raw); err != nil {
+		return TriggerModeFreeRun
+	}
+	switch strings.ToLower(strings.TrimSpace(raw.TriggerMode)) {
+	case string(TriggerModeHardware):
+		return TriggerModeHardware
+	default:
+		return TriggerModeFreeRun
+	}
+}
+
 type TaskState string
 
 const (
