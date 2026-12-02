@@ -23,8 +23,8 @@ const (
 	StorageModeSharded  StorageMode = "sharded"
 	StorageModeMonolith StorageMode = "monolith"
 
-	TargetMasterSchemaVersion = 6
-	TargetCodesSchemaVersion  = 3 // v3: перенос scanner_reads в шард
+	TargetMasterSchemaVersion = 7
+	TargetCodesSchemaVersion  = 4 // v4: durable delivery attempts
 )
 
 type weightEvent struct {
@@ -70,7 +70,10 @@ func openSQLite(path string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	db.Exec("PRAGMA journal_mode = WAL;")
 	db.Exec("PRAGMA busy_timeout = 5000;")
-	db.Exec("PRAGMA synchronous = NORMAL;")
+	if _, err := db.Exec("PRAGMA synchronous = FULL;"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	db.Exec("PRAGMA foreign_keys = ON;")
 	return db, nil
 }
@@ -232,7 +235,9 @@ func (s *Store) rotateCodesDBIfNeeded() {
 	shardDB.SetMaxOpenConns(1)
 	shardDB.Exec("PRAGMA journal_mode = WAL;")
 	shardDB.Exec("PRAGMA busy_timeout = 5000;")
-	shardDB.Exec("PRAGMA synchronous = NORMAL;")
+	if _, err := shardDB.Exec("PRAGMA synchronous = FULL;"); err != nil {
+		log.Fatalf("Не удалось включить надёжную запись попыток отправки: %v", err)
+	}
 	shardDB.Exec("PRAGMA cache_size = -64000;")
 	shardDB.Exec("PRAGMA temp_store = MEMORY;")
 	shardDB.Exec("PRAGMA wal_autocheckpoint = 4000;")
@@ -392,6 +397,13 @@ func MigrateMaster(db *sql.DB) error {
 		ALTER TABLE printers ADD COLUMN buffer_limit INTEGER DEFAULT 30;
 		ALTER TABLE printers ADD COLUMN lead_loop INTEGER DEFAULT 5;
 	`
+	migrations[7] = `
+		ALTER TABLE lines ADD COLUMN pause_resume_enabled BOOLEAN NOT NULL DEFAULT 0;
+		ALTER TABLE tasks ADD COLUMN resume_block_reason TEXT NOT NULL DEFAULT '';
+		ALTER TABLE tasks ADD COLUMN codes_month TEXT NOT NULL DEFAULT '';
+		UPDATE tasks SET codes_month = COALESCE(strftime('%Y_%m', created_at), '');
+		CREATE INDEX IF NOT EXISTS idx_tasks_busy_line ON tasks(line_id, status);
+	`
 
 	for v := currentVersion + 1; v <= TargetMasterSchemaVersion; v++ {
 		sqlStep, ok := migrations[v]
@@ -459,9 +471,11 @@ func ensurePrinterSettingsColumn(db *sql.DB) error {
 }
 
 func MigrateCodesShard(db *sql.DB) error {
-	var currentVersion int
-	if err := db.QueryRow("PRAGMA user_version;").Scan(&currentVersion); err != nil {
-		return fmt.Errorf("ошибка чтения PRAGMA user_version шарда кодов: %w", err)
+	// Monolith shares PRAGMA user_version with Master. Track the codes schema
+	// independently, otherwise Master v7 would incorrectly skip Codes v4.
+	currentVersion, monolith, err := codesSchemaVersion(db)
+	if err != nil {
+		return err
 	}
 
 	if currentVersion >= TargetCodesSchemaVersion {
@@ -517,6 +531,13 @@ func MigrateCodesShard(db *sql.DB) error {
 		CREATE INDEX IF NOT EXISTS idx_scanner_reads_task_id 
 			ON scanner_reads(task_id);
 		`,
+		4: `
+		ALTER TABLE task_codes ADD COLUMN send_attempted_at TEXT;
+		ALTER TABLE task_codes ADD COLUMN delivery_state TEXT NOT NULL DEFAULT '';
+		UPDATE task_codes SET send_attempted_at = CURRENT_TIMESTAMP,
+		    delivery_state = CASE WHEN status = 'printed' THEN 'accepted' ELSE 'unknown' END
+		WHERE status IN ('in_buffer', 'printed');
+		`,
 	}
 
 	for v := currentVersion + 1; v <= TargetCodesSchemaVersion; v++ {
@@ -535,9 +556,16 @@ func MigrateCodesShard(db *sql.DB) error {
 			return fmt.Errorf("сбой применения миграции шарда v%d: %w", v, err)
 		}
 
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d;", v)); err != nil {
+		if _, err := tx.Exec(`INSERT INTO component_schema_versions(component, version) VALUES ('codes', ?)
+			ON CONFLICT(component) DO UPDATE SET version = excluded.version`, v); err != nil {
 			_ = tx.Rollback()
-			return fmt.Errorf("сбой фиксации user_version=%d шарда: %w", v, err)
+			return err
+		}
+		if !monolith {
+			if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d;", v)); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("сбой фиксации user_version=%d шарда: %w", v, err)
+			}
 		}
 
 		if err := tx.Commit(); err != nil {
@@ -594,7 +622,11 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) AppendTaskCodes(taskID int, items []models.InboundCodeItem) error {
-	db := s.getCodesDB()
+	db, unlock, err := s.lockTaskCodesDB(taskID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -618,12 +650,15 @@ func (s *Store) AppendTaskCodes(taskID int, items []models.InboundCodeItem) erro
 }
 
 func (s *Store) AssignPrinterToLine(lineID, printerID int, role string) error {
-	_, err := s.db.Exec(`INSERT OR REPLACE INTO line_printers (line_id, printer_id, role) VALUES (?, ?, ?)`, lineID, printerID, role)
-	return err
+	return s.assignIdlePrinter(lineID, printerID, role)
 }
 
 func (s *Store) FetchAndAssignCodesAlternating(taskID int, printerID int, role string, limit int) ([]models.TaskCode, error) {
-	db := s.getCodesDB()
+	db, unlock, err := s.lockTaskCodesDB(taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	tx, err := db.Begin()
 	if err != nil {
 		return nil, err
@@ -637,14 +672,16 @@ func (s *Store) FetchAndAssignCodesAlternating(taskID int, printerID int, role s
 	}
 
 	var lastIndex int
-	tx.QueryRow(`SELECT COALESCE(MAX(printer_index), 0) FROM task_codes 
-	             WHERE task_id = ? AND printer_id = ?`, taskID, printerID).Scan(&lastIndex)
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(printer_index), 0) FROM task_codes
+	             WHERE task_id = ? AND printer_id = ?`, taskID, printerID).Scan(&lastIndex); err != nil {
+		return nil, err
+	}
 
 	query := `
 		SELECT id, code, COALESCE(ext_id, '') 
 		FROM task_codes 
 		WHERE task_id = ? 
-		  AND status = 'pending' 
+		  AND status = 'pending' AND send_attempted_at IS NULL
 		  AND printer_id IS NULL 
 		  AND (
 		      (CASE 
@@ -670,6 +707,9 @@ func (s *Store) FetchAndAssignCodesAlternating(taskID int, printerID int, role s
 		list = append(list, tc)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if len(list) == 0 {
 		return nil, nil
 	}
@@ -678,7 +718,7 @@ func (s *Store) FetchAndAssignCodesAlternating(taskID int, printerID int, role s
 		UPDATE task_codes 
 		SET printer_id = ?, 
 			printer_index = ?, 
-			status = 'in_buffer'
+			status = 'in_buffer', send_attempted_at = CURRENT_TIMESTAMP, delivery_state = 'unknown'
 		WHERE id = ?`)
 	if err != nil {
 		return nil, err
@@ -698,7 +738,11 @@ func (s *Store) FetchAndAssignCodesAlternating(taskID int, printerID int, role s
 }
 
 func (s *Store) FetchAndAssignCodes(taskID int, printerID int, limit int) ([]models.TaskCode, error) {
-	db := s.getCodesDB()
+	db, unlock, err := s.lockTaskCodesDB(taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	tx, err := db.Begin()
 	if err != nil {
 		return nil, err
@@ -706,12 +750,14 @@ func (s *Store) FetchAndAssignCodes(taskID int, printerID int, limit int) ([]mod
 	defer tx.Rollback()
 
 	var lastIndex int
-	tx.QueryRow(`SELECT COALESCE(MAX(printer_index), 0) FROM task_codes 
-	             WHERE task_id = ? AND printer_id = ?`, taskID, printerID).Scan(&lastIndex)
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(printer_index), 0) FROM task_codes
+	             WHERE task_id = ? AND printer_id = ?`, taskID, printerID).Scan(&lastIndex); err != nil {
+		return nil, err
+	}
 
 	rows, err := tx.Query(`
 		SELECT id, code, COALESCE(ext_id, '') FROM task_codes 
-		WHERE task_id = ? AND status = 'pending' AND printer_id IS NULL 
+		WHERE task_id = ? AND status = 'pending' AND printer_id IS NULL AND send_attempted_at IS NULL
 		ORDER BY id ASC LIMIT ?`, taskID, limit)
 	if err != nil {
 		return nil, err
@@ -727,13 +773,16 @@ func (s *Store) FetchAndAssignCodes(taskID int, printerID int, limit int) ([]mod
 		list = append(list, tc)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if len(list) == 0 {
 		return nil, nil
 	}
 
 	for i, tc := range list {
 		nextIdx := lastIndex + 1 + i
-		_, errExec := tx.Exec(`UPDATE task_codes SET printer_id = ?, printer_index = ?, status = 'in_buffer' 
+		_, errExec := tx.Exec(`UPDATE task_codes SET printer_id = ?, printer_index = ?, status = 'in_buffer', send_attempted_at = CURRENT_TIMESTAMP, delivery_state = 'unknown'
 		                       WHERE id = ?`, printerID, nextIdx, tc.ID)
 		if errExec != nil {
 			return nil, errExec
@@ -749,7 +798,7 @@ func (s *Store) GetPendingCodes(taskID int, limit int) ([]models.TaskCode, error
 	query := `
 		SELECT id, task_id, code, COALESCE(ext_id, ''), status, COALESCE(printer_id, 0), COALESCE(printer_index, 0) 
 		FROM task_codes 
-		WHERE task_id = ? AND status = 'pending' 
+		WHERE task_id = ? AND status = 'pending' AND send_attempted_at IS NULL
 		ORDER BY id ASC 
 		LIMIT ?`
 
@@ -860,18 +909,24 @@ func (s *Store) GetCodePassport(code string) (map[string]interface{}, error) {
 
 func (s *Store) CreateTask(lineID int, template, dynamicField, staticJSON string, rndText string) (int64, error) {
 	res, err := s.db.Exec(`
-		INSERT INTO tasks (line_id, template_name, dynamic_field_name, static_fields_json, rnd_text, status) 
-		VALUES (?, ?, ?, ?, ?, 'ready')`,
-		lineID, template, dynamicField, staticJSON, rndText)
+		INSERT INTO tasks (line_id, template_name, dynamic_field_name, static_fields_json, rnd_text, status, codes_month)
+		SELECT ?, ?, ?, ?, ?, 'ready', ? WHERE NOT EXISTS (
+		 SELECT 1 FROM tasks WHERE line_id = ? AND status IN ('active', 'ready', 'pausing', 'paused', 'stopping'))`,
+		lineID, template, dynamicField, staticJSON, rndText, time.Now().Format("2006_01"), lineID)
 	if err != nil {
 		return 0, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return 0, err
+	} else if n == 0 {
+		return 0, ErrLineBusy
 	}
 	return res.LastInsertId()
 }
 
 func (s *Store) GetActiveTaskByLine(lineID int) (int, error) {
 	var taskID int
-	query := `SELECT id FROM tasks WHERE line_id = ? AND status IN ('active', 'ready') LIMIT 1`
+	query := `SELECT id FROM tasks WHERE line_id = ? AND status IN ('active', 'ready', 'pausing', 'paused', 'stopping') LIMIT 1`
 	err := s.db.QueryRow(query, lineID).Scan(&taskID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
@@ -880,7 +935,7 @@ func (s *Store) GetActiveTaskByLine(lineID int) (int, error) {
 }
 
 func (s *Store) GetAllLines() ([]models.LineConfig, error) {
-	query := `SELECT id, name, description, is_active FROM lines WHERE is_deleted = 0 AND is_active = 1 ORDER BY name ASC`
+	query := `SELECT id, name, description, is_active, pause_resume_enabled FROM lines WHERE is_deleted = 0 AND is_active = 1 ORDER BY name ASC`
 	rows, err := s.db.Query(query)
 	if err != nil {
 		return nil, err
@@ -890,7 +945,7 @@ func (s *Store) GetAllLines() ([]models.LineConfig, error) {
 	var list []models.LineConfig
 	for rows.Next() {
 		var l models.LineConfig
-		if err := rows.Scan(&l.ID, &l.Name, &l.Description, &l.IsActive); err == nil {
+		if err := rows.Scan(&l.ID, &l.Name, &l.Description, &l.IsActive, &l.PauseResumeEnabled); err == nil {
 			list = append(list, l)
 		}
 	}
@@ -948,24 +1003,18 @@ func (s *Store) SavePrinter(p models.PrinterConfig) (int64, error) {
 	bufferLimit := p.GetEffectiveBufferLimit()
 	leadLoop := p.GetEffectiveLeadLoop()
 
-	res, err := s.db.Exec(query, id, p.Name, p.IP, p.Port, p.DriverType, p.IsActive, pumperMode, bufferLimit, leadLoop, settingsStr)
+	newID, err := s.saveIdlePrinter(query, []any{id, p.Name, p.IP, p.Port, p.DriverType, p.IsActive, pumperMode, bufferLimit, leadLoop, settingsStr}, p.ID)
 	if err != nil {
 		return 0, err
 	}
 	if p.ID == 0 {
-		return res.LastInsertId()
+		return newID, nil
 	}
 	return int64(p.ID), nil
 }
 
 func (s *Store) SaveLine(l models.LineConfig) error {
-	query := `INSERT OR REPLACE INTO lines (id, name, description, is_active) VALUES (?, ?, ?, ?)`
-	var id interface{} = l.ID
-	if l.ID == 0 {
-		id = nil
-	}
-	_, err := s.db.Exec(query, id, l.Name, l.Description, l.IsActive)
-	return err
+	return s.saveLineWithPauseSetting(l)
 }
 
 func (s *Store) GetPrintersByLine(lineID int) ([]models.PrinterConfig, error) {
@@ -1239,10 +1288,11 @@ func (s *Store) GetActiveTasks(lineID, printerID int) ([]map[string]interface{},
 	query := `
 		SELECT t.id, t.line_id, COALESCE(l.name, 'Неизвестная линия'), 
 		       t.template_name, COALESCE(t.dynamic_field_name, ''), 
-		       t.status, t.created_at, COALESCE(t.rnd_text, '')
+		       t.status, t.created_at, COALESCE(t.rnd_text, ''), t.resume_block_reason,
+		       COALESCE(l.pause_resume_enabled, 0)
 		FROM tasks t
 		LEFT JOIN lines l ON t.line_id = l.id
-		WHERE t.status IN ('active', 'ready')`
+		WHERE t.status IN ('active', 'ready', 'pausing', 'paused', 'stopping')`
 
 	var args []interface{}
 	if lineID > 0 {
@@ -1264,10 +1314,30 @@ func (s *Store) GetActiveTasks(lineID, printerID int) ([]map[string]interface{},
 	codesDB := s.getCodesDB()
 	var result []map[string]interface{}
 
+	type taskRow struct {
+		id, lineID                                                int
+		lineName, template, dynamic, status, created, rnd, reason string
+		enabled                                                   bool
+	}
+	var masters []taskRow
 	for rows.Next() {
-		var id, lID int
-		var lName, template, dynamic, status, created, rndText string
-		if err := rows.Scan(&id, &lID, &lName, &template, &dynamic, &status, &created, &rndText); err == nil {
+		var t taskRow
+		if err := rows.Scan(&t.id, &t.lineID, &t.lineName, &t.template, &t.dynamic, &t.status, &t.created, &t.rnd, &t.reason, &t.enabled); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		masters = append(masters, t)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	for _, t := range masters {
+		id, lID := t.id, t.lineID
+		lName, template, dynamic, status, created, rndText := t.lineName, t.template, t.dynamic, t.status, t.created, t.rnd
+		blockReason, pauseEnabled := t.reason, t.enabled
+		{
 			var total, printed, buffered int
 			_ = codesDB.QueryRow(`
 				SELECT COUNT(*), 
@@ -1325,16 +1395,18 @@ func (s *Store) GetActiveTasks(lineID, printerID int) ([]map[string]interface{},
 			}
 
 			result = append(result, map[string]interface{}{
-				"task_id":            id,
-				"line_id":            lID,
-				"line_name":          lName,
-				"template_name":      template,
-				"dynamic_field_name": dynamic,
-				"status":             status,
-				"created_at":         created,
-				"rnd_text":           rndText,
-				"last_printed_code":  lastPrintedCode.String,
-				"last_printed_at":    lastPrintedAt.String,
+				"task_id":              id,
+				"line_id":              lID,
+				"line_name":            lName,
+				"template_name":        template,
+				"dynamic_field_name":   dynamic,
+				"status":               status,
+				"resume_block_reason":  blockReason,
+				"pause_resume_enabled": pauseEnabled,
+				"created_at":           created,
+				"rnd_text":             rndText,
+				"last_printed_code":    lastPrintedCode.String,
+				"last_printed_at":      lastPrintedAt.String,
 				"stats": map[string]int{
 					"total":    total,
 					"printed":  printed,
@@ -1472,11 +1544,12 @@ func (s *Store) GetLiveDashboardData() (map[string]interface{}, error) {
 	totalActive := 0
 	for _, l := range lines {
 		lineObj := map[string]interface{}{
-			"line_id":     l.ID,
-			"line_name":   l.Name,
-			"description": l.Description,
-			"is_active":   l.IsActive,
-			"printers":    linePrintersMap[l.ID],
+			"line_id":              l.ID,
+			"line_name":            l.Name,
+			"description":          l.Description,
+			"is_active":            l.IsActive,
+			"pause_resume_enabled": l.PauseResumeEnabled,
+			"printers":             linePrintersMap[l.ID],
 		}
 		if task, exists := taskByLineMap[l.ID]; exists {
 			lineObj["current_task"] = task
@@ -1530,7 +1603,7 @@ func (s *Store) ReconcileAndFinalizeTaskCodes(taskID int, printerID int, lastInd
 		    printer_index = NULL 
 		WHERE task_id = ? 
 		  AND printer_id = ? 
-		  AND status = 'in_buffer'`,
+		  AND status = 'in_buffer' AND send_attempted_at IS NULL`,
 		taskID, printerID)
 	if err != nil {
 		return nil, fmt.Errorf("ошибка возврата неотпечатанного буфера в pending: %w", err)

@@ -2,10 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"rovnoMark/internal/core"
 	"rovnoMark/internal/models"
+	"rovnoMark/internal/storage"
 	"strconv"
 	"strings"
 	"time"
@@ -117,8 +119,14 @@ func (s *Server) handlePrintersAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	unlock := s.processor().LockEquipmentChanges()
+	defer unlock()
 	newID, err := s.store.SavePrinter(cfg)
 	if err != nil {
+		if errors.Is(err, storage.ErrLineBusy) {
+			sendJSONError(w, http.StatusConflict, "Оборудование занятой линии изменять нельзя")
+			return
+		}
 		sendJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

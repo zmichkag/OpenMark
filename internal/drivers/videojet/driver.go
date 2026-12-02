@@ -2,6 +2,7 @@ package videojet
 
 import (
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"net"
@@ -12,13 +13,21 @@ import (
 )
 
 type Driver struct {
-	Address     string
-	Port        int
-	Timeout     time.Duration
-	mu          sync.Mutex
-	currstate   string
-	CurTemplate string
-	conn        net.Conn
+	Address           string
+	Port              int
+	Timeout           time.Duration
+	mu                sync.Mutex
+	currstate         string
+	CurTemplate       string
+	conn              net.Conn
+	generation        uint64
+	session           uint64
+	sessionConnection uint64
+	sessionValid      bool
+	serialization     bool
+	lastSent          int
+	lastObserved      int
+	probeDeadline     time.Time
 }
 
 func (d *Driver) PrintTemplate(template string, fields map[string]string) error {
@@ -30,9 +39,16 @@ func (d *Driver) PrintTemplate(template string, fields map[string]string) error 
 func (d *Driver) sendRaw(cmd string) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.sendRawLocked(cmd)
+}
+
+func (d *Driver) sendRawLocked(cmd string) (string, error) {
 
 	// 1. Если соединения нет, создаем его (один раз!)
 	if d.conn == nil {
+		if d.serialization && d.session > 0 {
+			return "", fmt.Errorf("исходная сессия Videojet потеряна; автоматическое переподключение запрещено")
+		}
 		address := net.JoinHostPort(d.Address, strconv.Itoa(d.Port))
 		conn, err := net.DialTimeout("tcp", address, d.Timeout)
 		if err != nil {
@@ -40,21 +56,32 @@ func (d *Driver) sendRaw(cmd string) (string, error) {
 			return "", err
 		}
 		d.conn = conn
+		d.generation++
+		d.sessionValid = false
 
 		// При новом подключении "чистим горло" парсеру
 		d.conn.Write([]byte("\r"))
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	d.conn.SetReadDeadline(time.Now().Add(d.Timeout))
+	deadline := time.Now().Add(d.Timeout)
+	if !d.probeDeadline.IsZero() && d.probeDeadline.Before(deadline) {
+		deadline = d.probeDeadline
+	}
+	d.conn.SetDeadline(deadline)
 
 	slog.Debug("VIDEOJET IO Out", "ip", d.Address, "cmd", cmd)
 
 	// 2. Отправляем саму команду
-	_, err := d.conn.Write([]byte(cmd + "\r"))
-	if err != nil {
+	payload := []byte(cmd + "\r")
+	n, err := d.conn.Write(payload)
+	if err != nil || n != len(payload) {
 		d.conn.Close()
 		d.conn = nil // Сбрасываем соединение при ошибке
+		d.sessionValid = false
+		if err == nil {
+			err = io.ErrShortWrite
+		}
 		return "", err
 	}
 
@@ -66,6 +93,7 @@ func (d *Driver) sendRaw(cmd string) (string, error) {
 		if err != nil {
 			d.conn.Close()
 			d.conn = nil // При таймауте закроем сокет, в следующий раз переподключится
+			d.sessionValid = false
 			return "", err
 		}
 
@@ -90,15 +118,22 @@ func (d *Driver) sendRaw(cmd string) (string, error) {
 
 // InitSession
 func (d *Driver) InitSession(compositeFields string, maxQueue int, staticFields map[string]string) error {
+	d.mu.Lock()
+	d.sessionValid = false
+	d.serialization = false
+	d.mu.Unlock()
 	slog.Info("VIDEOJET: Инициализация динамической сессии", "fields", compositeFields, "max_queue", maxQueue)
 
 	// 1. Очищаем старый буфер сериализации
-	if _, err := d.sendRaw("SCB"); err != nil {
+	if reply, err := d.sendRaw("SCB"); err != nil || strings.Contains(reply, "ERR") {
 		return fmt.Errorf("SCB failed: %v", err)
 	}
+	d.mu.Lock()
+	generation := d.generation
+	d.mu.Unlock()
 
 	// 2. Устанавливаем лимит записей в очереди
-	if _, err := d.sendRaw(fmt.Sprintf("SMR|%d|", maxQueue)); err != nil {
+	if reply, err := d.sendRaw(fmt.Sprintf("SMR|%d|", maxQueue)); err != nil || strings.Contains(reply, "ERR") {
 		return fmt.Errorf("SMR failed: %v", err)
 	}
 
@@ -120,6 +155,17 @@ func (d *Driver) InitSession(compositeFields string, maxQueue int, staticFields 
 	//	return fmt.Errorf("ошибка сброса SID: %v", err)
 	//}
 
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if generation != d.generation || d.conn == nil {
+		return fmt.Errorf("соединение изменилось при инициализации")
+	}
+	d.session++
+	d.sessionConnection = generation
+	d.lastSent = 0
+	d.lastObserved = 0
+	d.sessionValid = true
+	d.serialization = true
 	return nil
 }
 
@@ -154,7 +200,14 @@ func (d *Driver) UpdateStaticFields(fields map[string]string) error {
 }
 
 func (d *Driver) ClearQueue() error {
-	_, err := d.sendRaw("SCB") // Очищает все элементы очереди
+	d.mu.Lock()
+	d.sessionValid = false
+	d.serialization = false
+	d.mu.Unlock()
+	reply, err := d.sendRaw("SCB") // Очищает все элементы очереди
+	if err == nil && strings.Contains(reply, "ERR") {
+		return fmt.Errorf("SCB rejected: %s", reply)
+	}
 	return err
 }
 
@@ -206,10 +259,12 @@ func (d *Driver) GetStatus() (string, error) {
 		return "", err
 	}
 
+	d.mu.Lock()
 	d.currstate = raw
+	d.mu.Unlock()
 	parts := strings.Split(raw, "|")
 	if len(parts) < 2 {
-		return "ОШИБКА ПРОТОКОЛА", nil
+		return "ОШИБКА ПРОТОКОЛА", fmt.Errorf("неверный ответ GST: %q", raw)
 	}
 
 	stateCode := parts[1]
@@ -221,6 +276,7 @@ func (d *Driver) GetStatus() (string, error) {
 	// Если есть ошибка в статусе — логируем это как Warn
 	if errorCode != "0" && errorCode != "" {
 		slog.Warn("VIDEOJET Device Warning", "ip", d.Address, "state", stateCode, "error_code", errorCode)
+		return "ОШИБКА", fmt.Errorf("Videojet: код ошибки %s", errorCode)
 	}
 
 	switch stateCode {
@@ -275,6 +331,10 @@ func (d *Driver) GetRemainingRibbon() (string, error) {
 
 // SelectTemplate поддерживает опциональную передачу статических полей (Job with Data)
 func (d *Driver) SelectTemplate(name string, fields map[string]string) error {
+	d.mu.Lock()
+	d.sessionValid = false
+	d.serialization = false
+	d.mu.Unlock()
 	var sb strings.Builder
 	sb.WriteString("SEL|")
 	sb.WriteString(name)
@@ -298,6 +358,8 @@ func (d *Driver) GetPrintSpeed() (string, error) {
 }
 
 func (d *Driver) GetCurrentPrintCount() (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.currstate == "" {
 		return "0", nil
 	}
@@ -311,6 +373,8 @@ func (d *Driver) GetCurrentPrintCount() (string, error) {
 }
 
 func (d *Driver) GetCurrentTemplate() (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.currstate == "" {
 		return "0", nil
 	}
@@ -425,9 +489,18 @@ func (d *Driver) PrintBatchIndexed(compositeFields string, startIndex int, codes
 		resp, err := d.sendRaw(cmdSID)
 		if err != nil || strings.Contains(resp, "ERR") {
 			slog.Warn("VIDEOJET: Ошибка загрузки записи SID", "idx", currIdx, "payload", cleanPayload, "err", err, "resp", resp)
-			break
+			if err != nil {
+				return successCount, fmt.Errorf("SID index %d delivery result unknown: %w", currIdx, err)
+			}
+			return successCount, fmt.Errorf("SID index %d rejected: %s", currIdx, resp)
 		}
 		successCount++
+		d.mu.Lock()
+		if currIdx != d.lastSent+1 {
+			d.sessionValid = false
+		}
+		d.lastSent = currIdx
+		d.mu.Unlock()
 	}
 
 	slog.Info("VIDEOJET: Пачка успешно загружена", "ip", d.Address, "loaded", successCount, "total", len(codes))

@@ -109,12 +109,19 @@ func (d *Driver) sendSOAPWaitACK(bodyXML string) (string, error) {
 		d.SenderName, d.ActorName, formattedBody)
 	payload := encodeUTF16LE(soapMsg)
 
-	for attempt := 1; attempt <= 2; attempt++ {
+	// QueuePackData may already have reached the printer when an ACK or a
+	// socket write fails. Replaying it can print the same codes twice.
+	// Telemetry retains its existing retry policy; code delivery is at most once.
+	maxAttempts := 2
+	if strings.Contains(bodyXML, "<QueuePackData") {
+		maxAttempts = 1
+	}
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if d.conn == nil {
 			address := net.JoinHostPort(d.Address, strconv.Itoa(d.Port))
 			conn, err := net.DialTimeout("tcp", address, d.Timeout)
 			if err != nil {
-				if attempt == 2 {
+				if attempt == maxAttempts {
 					slog.Error("MARKEM Connect Error (Retry Failed)", "ip", d.Address, "err", err)
 					return "", err
 				}
@@ -127,9 +134,13 @@ func (d *Driver) sendSOAPWaitACK(bodyXML string) (string, error) {
 		_ = d.conn.SetDeadline(time.Now().Add(8 * time.Second))
 		slog.Debug("MARKEM Out", "ip", d.Address, "act", act, "body", formattedBody)
 
-		if _, err := d.conn.Write(payload); err != nil {
+		n, err := d.conn.Write(payload)
+		if err != nil || n != len(payload) {
 			d.closeConn()
-			if attempt == 2 {
+			if err == nil {
+				err = fmt.Errorf("short socket write: %d of %d bytes", n, len(payload))
+			}
+			if attempt == maxAttempts {
 				return "", fmt.Errorf("socket write error: %w", err)
 			}
 			time.Sleep(300 * time.Millisecond)
@@ -179,6 +190,9 @@ func (d *Driver) sendSOAPWaitACK(bodyXML string) (string, error) {
 		}
 
 		d.closeConn()
+		if maxAttempts == 1 {
+			return "", fmt.Errorf("QueuePackData delivery result unknown; automatic replay prohibited")
+		}
 		time.Sleep(200 * time.Millisecond)
 	}
 

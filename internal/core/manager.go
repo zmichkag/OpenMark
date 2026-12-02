@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -45,29 +44,40 @@ func (pm *PrinterManager) GetPrinterConfig(id int) (models.PrinterConfig, bool) 
 }
 
 type TaskProcessor struct {
-	Store       *storage.Store
-	Manager     *PrinterManager
-	activeMu    sync.Mutex
-	activeTasks map[int]bool
+	Store          *storage.Store
+	Manager        *PrinterManager
+	activeMu       sync.Mutex
+	activeTasks    map[int]int
+	feedMu         sync.Mutex
+	feedGates      map[int]*feedGate
+	commandMu      sync.Mutex
+	commands       map[int]*lineCommands
+	pauseMu        sync.Mutex
+	pauseSnapshots map[int]*taskPauseSnapshot
+	equipmentMu    sync.RWMutex
 }
 
 func (tp *TaskProcessor) StartPumping(ctx context.Context, lineID int, taskID int) {
+	c, err := tp.Store.GetTaskControl(taskID)
+	if err != nil || c.LineID != lineID || c.Status != models.TaskStateActive || c.ResumeBlockReason != "" {
+		return
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
 	tp.activeMu.Lock()
 	if tp.activeTasks == nil {
-		tp.activeTasks = make(map[int]bool)
+		tp.activeTasks = make(map[int]int)
 	}
 
-	if tp.activeTasks[taskID] {
+	if tp.activeTasks[taskID] > 0 {
 		tp.activeMu.Unlock()
 		slog.Debug("Pumper: Насос для этой задачи уже работает", "task_id", taskID)
 		return
 	}
 
-	tp.activeTasks[taskID] = true
+	tp.activeTasks[taskID] = 1
 	tp.activeMu.Unlock()
 
 	printers, err := tp.Store.GetPrintersByLine(lineID)
@@ -78,6 +88,7 @@ func (tp *TaskProcessor) StartPumping(ctx context.Context, lineID int, taskID in
 	}
 
 	hasSpecializedDriver := false
+	var workers []func()
 
 	for _, pCfg := range printers {
 		switch pCfg.DriverType {
@@ -85,8 +96,13 @@ func (tp *TaskProcessor) StartPumping(ctx context.Context, lineID int, taskID in
 			hasSpecializedDriver = true
 			pPrinter := tp.Manager.GetPrinter(pCfg.ID)
 			if bDriver, ok := pPrinter.(*bizerba.Driver); ok {
+				bDriver.SetSendGuard(func() (func(), bool) {
+					release, err := tp.beginLineFeed(lineID, taskID)
+					return release, err == nil
+				})
+				bDriver.SetSendFailureHandler(func(err error) { tp.blockDeliveryFailure(lineID, taskID, err) })
 				slog.Info("Pumper: Запуск Bizerba Fast Loop", "printer", pCfg.Name, "printer_id", pCfg.ID)
-				go tp.RunBizerbaFastPumper(ctx, lineID, taskID, pCfg.ID, bDriver)
+				workers = append(workers, func() { tp.RunBizerbaFastPumper(ctx, lineID, taskID, pCfg.ID, bDriver) })
 			}
 
 		case "valentine_nice", "valentin", "valentine":
@@ -105,15 +121,24 @@ func (tp *TaskProcessor) StartPumping(ctx context.Context, lineID int, taskID in
 				)
 
 				if mode == models.ModeRibbonBuffer {
-					go tp.pumpValentinRibbonBuffer(ctx, lineID, taskID, pCfg.ID, pCfg.Role, vDriver, limit, lead)
+					workers = append(workers, func() { tp.pumpValentinRibbonBuffer(ctx, lineID, taskID, pCfg.ID, pCfg.Role, vDriver, limit, lead) })
 				} else {
-					go tp.pumpValentinFastLoop(ctx, lineID, taskID, pCfg.ID, pCfg.Role, vDriver, limit, lead)
+					workers = append(workers, func() { tp.pumpValentinFastLoop(ctx, lineID, taskID, pCfg.ID, pCfg.Role, vDriver, limit, lead) })
 				}
 			}
 		}
 	}
 
 	if hasSpecializedDriver {
+		tp.activeMu.Lock()
+		tp.activeTasks[taskID] = len(workers)
+		if len(workers) == 0 {
+			delete(tp.activeTasks, taskID)
+		}
+		tp.activeMu.Unlock()
+		for _, worker := range workers {
+			go worker()
+		}
 		return
 	}
 
@@ -121,296 +146,135 @@ func (tp *TaskProcessor) StartPumping(ctx context.Context, lineID int, taskID in
 	go tp.RunDefaultPumper(ctx, lineID, taskID)
 }
 
+func (tp *TaskProcessor) IsPumping(taskID int) bool {
+	tp.activeMu.Lock()
+	defer tp.activeMu.Unlock()
+	return tp.activeTasks[taskID] > 0
+}
+
 // ----------------------------------------------------------------------------
 // РЕЖИМ 1: Классический реактивный (Fast Single) - строго 1 шт под датчик
 // ----------------------------------------------------------------------------
 // internal/core/manager.go
 
-func (tp *TaskProcessor) pumpValentinFastLoop(
-	ctx context.Context,
-	lineID, taskID, printerID int,
-	role string,
-	vDriver *valentine.NiceLabelDriver,
-	bufferLimit, leadLoop int,
-) {
+func (tp *TaskProcessor) pumpValentinFastLoop(ctx context.Context, lineID, taskID, printerID int, role string, driver *valentine.NiceLabelDriver, bufferLimit, leadLoop int) {
 	defer tp.stopTaskTracking(taskID)
-	slog.Info("VALENTIN-FAST-SINGLE: Запуск цикла строго под фотодатчик", "task_id", taskID, "printer_id", printerID)
+	tp.pumpValentin(ctx, lineID, taskID, printerID, role, driver, false, 1)
+}
 
-	// Проверяем, сколько принтеров реально привязано к этой линии
-	printersOnLine, err := tp.Store.GetPrintersByLine(lineID)
-	isSinglePrinter := err == nil && len(printersOnLine) <= 1
+func (tp *TaskProcessor) pumpValentinRibbonBuffer(ctx context.Context, lineID, taskID, printerID int, role string, driver *valentine.NiceLabelDriver, bufferLimit, leadLoop int) {
+	defer tp.stopTaskTracking(taskID)
+	tp.pumpValentin(ctx, lineID, taskID, printerID, role, driver, true, leadLoop)
+}
 
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-
-	// Первичный код взводится строго 1 раз
-	if err := tp.pushSingleValentinCode(taskID, printerID, role, vDriver, false, isSinglePrinter); err != nil {
-
-		slog.Error("VALENTIN-FAST-SINGLE: Ошибка первичного взвода", "err", err)
+// Keep refill debt while paused: observing a print must not consume the need
+// for a replacement code until that replacement has actually been sent.
+func (tp *TaskProcessor) pumpValentin(ctx context.Context, lineID, taskID, printerID int, role string, driver *valentine.NiceLabelDriver, hostDriven bool, initial int) {
+	printers, err := tp.Store.GetPrintersByLine(lineID)
+	if err != nil {
 		return
 	}
-
-	lastPrintedCount := -1
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-
-		case <-ticker.C:
-			status, err := tp.Store.GetTaskStatus(taskID)
-			if err != nil || status == "stopped" || status == "completed" {
-				return
-			}
-
-			countStr, err := vDriver.GetCurrentPrintCount()
-			if err != nil {
-				continue
-			}
-			currentCount, convErr := strconv.Atoi(countStr)
-			if convErr != nil {
-				continue
-			}
-
-			if lastPrintedCount == -1 {
-				lastPrintedCount = currentCount
-				continue
-			}
-
-			if currentCount > lastPrintedCount {
-				delta := currentCount - lastPrintedCount
-				lastPrintedCount = currentCount
-
-				for i := 0; i < delta; i++ {
-					if err := tp.pushSingleValentinCode(taskID, printerID, role, vDriver, false, isSinglePrinter); err != nil {
-						slog.Error("VALENTIN-FAST-SINGLE: Сбой дозарядки", "err", err)
-						break
-					}
-					time.Sleep(5 * time.Millisecond)
-				}
-			}
-		}
-	}
-}
-
-// ----------------------------------------------------------------------------
-// РЕЖИМ 2: Буфер на ленте (Ribbon Buffer) - программный тираж вперед
-// ----------------------------------------------------------------------------
-func (tp *TaskProcessor) pumpValentinRibbonBuffer(
-	ctx context.Context,
-	lineID, taskID, printerID int,
-	role string,
-	vDriver *valentine.NiceLabelDriver,
-	bufferLimit, leadLoop int,
-) {
-	defer tp.stopTaskTracking(taskID)
-	slog.Info("VALENTIN-RIBBON-BUFFER: Старт петли упреждения",
-		"task_id", taskID,
-		"buffer_limit", bufferLimit,
-		"lead_loop", leadLoop,
-	)
-
-	// Проверяем количество активных принтеров на линии
-	printersOnLine, err := tp.Store.GetPrintersByLine(lineID)
-	isSinglePrinter := err == nil && len(printersOnLine) <= 1
-
-	// ФАЗА 1: Стартовая накачка физической петли кодов на ленте (hostDriven = true)
-	for i := 0; i < leadLoop; i++ {
-		// ДОБАВЛЕН АРГУМЕНТ isSinglePrinter (строка 206)
-		if err := tp.pushSingleValentinCode(taskID, printerID, role, vDriver, true, isSinglePrinter); err != nil {
-			slog.Error("VALENTIN-RIBBON-BUFFER: Ошибка стартовой накачки петли", "err", err)
-			break
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
-
-	ticker := time.NewTicker(30 * time.Millisecond)
+	single := len(printers) <= 1
+	lastCount, debt := -1, initial
+	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
-
-	lastPrintedCount := -1
-
-	// ФАЗА 2: Цикл восполнения петли по одометру FBBC
 	for {
 		select {
 		case <-ctx.Done():
 			return
-
 		case <-ticker.C:
 			status, err := tp.Store.GetTaskStatus(taskID)
-			if err != nil || status == "stopped" || status == "completed" {
+			if err != nil || taskTerminal(status) {
 				return
 			}
-
-			countStr, err := vDriver.GetCurrentPrintCount()
+			countStr, err := driver.GetCurrentPrintCount()
 			if err != nil {
+				tp.blockDeliveryFailure(lineID, taskID, err)
 				continue
 			}
-			currentCount, convErr := strconv.Atoi(countStr)
-			if convErr != nil {
+			count, err := strconv.Atoi(countStr)
+			if err != nil {
+				tp.blockDeliveryFailure(lineID, taskID, err)
 				continue
 			}
-
-			if lastPrintedCount == -1 {
-				lastPrintedCount = currentCount
+			if lastCount >= 0 && count < lastCount {
+				tp.blockDeliveryFailure(lineID, taskID, fmt.Errorf("счётчик принтера сброшен"))
 				continue
 			}
-
-			if currentCount > lastPrintedCount {
-				delta := currentCount - lastPrintedCount
-				lastPrintedCount = currentCount
-
-				// Аппликатор нанес этикетки: допечатываем ровно delta штук, сохраняя петлю
-				for i := 0; i < delta; i++ {
-					// ДОБАВЛЕН АРГУМЕНТ isSinglePrinter (строка 250)
-					if err := tp.pushSingleValentinCode(taskID, printerID, role, vDriver, true, isSinglePrinter); err != nil {
-						slog.Error("VALENTIN-RIBBON-BUFFER: Сбой допечатки в петлю", "err", err)
-						break
-					}
-					time.Sleep(10 * time.Millisecond)
+			if lastCount >= 0 {
+				debt += count - lastCount
+			}
+			lastCount = count
+			if _, err := tp.Store.MarkAsPrinted(taskID, printerID, count); err != nil {
+				tp.blockDeliveryFailure(lineID, taskID, err)
+				continue
+			}
+			for debt > 0 {
+				err := tp.pushSingleValentinCode(lineID, taskID, printerID, role, driver, hostDriven, single)
+				if err != nil {
+					break
+				}
+				debt--
+				select {
+				case <-ctx.Done():
+					return
+				default:
 				}
 			}
 		}
 	}
 }
 
-// pushSingleValentinCode отправляет код с явным указанием hostDriven режима
-func (tp *TaskProcessor) pushSingleValentinCode(
-	taskID, printerID int,
-	role string,
-	vDriver *valentine.NiceLabelDriver,
-	hostDriven bool,
-	isSinglePrinter bool,
-) error {
-	var codes []models.TaskCode
-	var err error
-
-	// Если на линии всего один принтер — забираем ВСЕ коды подряд (без деления на чет/нечет)
-	if isSinglePrinter || strings.ToUpper(strings.TrimSpace(role)) == "SINGLE" || role == "" {
-		codes, err = tp.Store.FetchAndAssignCodes(taskID, printerID, 1)
-	} else {
-		codes, err = tp.Store.FetchAndAssignCodesAlternating(taskID, printerID, role, 1)
-	}
-
-	if err != nil {
-		return fmt.Errorf("ошибка выборки кодов из БД: %w", err)
-	}
-	if len(codes) == 0 {
+func (tp *TaskProcessor) pushSingleValentinCode(lineID, taskID, printerID int, role string, driver *valentine.NiceLabelDriver, hostDriven, single bool) error {
+	return tp.withLineFeed(lineID, taskID, func() error {
+		var codes []models.TaskCode
+		var err error
+		if single || strings.EqualFold(strings.TrimSpace(role), "SINGLE") || role == "" {
+			codes, err = tp.Store.FetchAndAssignCodes(taskID, printerID, 1)
+		} else {
+			codes, err = tp.Store.FetchAndAssignCodesAlternating(taskID, printerID, role, 1)
+		}
+		if err != nil {
+			return err
+		}
+		if len(codes) == 0 {
+			return errNoPendingCodes
+		}
+		code := strings.TrimSpace(strings.SplitN(codes[0].Code, "|", 2)[0])
+		loaded, sendErr := driver.PrintBatchIndexedMode("20", codes[0].PrinterIndex, []string{code}, hostDriven)
+		if err := tp.Store.RecordDeliveryResult(taskID, printerID, codes, loaded); err != nil {
+			return err
+		}
+		if sendErr != nil {
+			return sendErr
+		}
+		if loaded != 1 {
+			return fmt.Errorf("принтер %d не подтвердил приём кода", printerID)
+		}
 		return nil
-	}
-
-	codeObj := codes[0]
-	cleanCode := strings.TrimSpace(codeObj.Code)
-	if idx := strings.Index(cleanCode, "|"); idx != -1 {
-		cleanCode = cleanCode[:idx]
-	}
-
-	_, err = vDriver.PrintBatchIndexedMode("20", codeObj.PrinterIndex, []string{cleanCode}, hostDriven)
-	if err != nil {
-		return fmt.Errorf("сбой отправки КМ в Valentin: %w", err)
-	}
-
-	_ = tp.Store.UpdateCodeStatusByID(codeObj.ID, "printed", codeObj.PrinterIndex)
-
-	// Запоминаем в кэш менеджера:
-	tp.Manager.mu.Lock()
-	st := tp.Manager.states[printerID]
-	st.LastPrintedCode = cleanCode
-	st.LastPrintedAt = time.Now()
-	st.LastPrintedIndex = codeObj.PrinterIndex
-	tp.Manager.states[printerID] = st
-	tp.Manager.mu.Unlock()
-
-	return nil
+	})
 }
 
 func (tp *TaskProcessor) RunDefaultPumper(ctx context.Context, lineID, taskID int) {
 	defer tp.stopTaskTracking(taskID)
-	slog.Info("DEFAULT-PUMPER: Запущен пачечный цикл", "line_id", lineID, "task_id", taskID)
-
-	ticker := time.NewTicker(1000 * time.Millisecond)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			status, err := tp.Store.GetTaskStatus(taskID)
-			if err != nil || status == "stopped" || status == "completed" {
+			if err != nil || taskTerminal(status) {
 				return
 			}
-
-			if status == "ready" {
-				continue
-			}
-
 			printers, err := tp.Store.GetPrintersByLine(lineID)
-			if err != nil || len(printers) == 0 {
+			if err != nil {
 				continue
 			}
-
-			for _, pCfg := range printers {
-				pPrinter := tp.Manager.GetPrinter(pCfg.ID)
-				if pPrinter == nil {
-					continue
-				}
-
-				freeSpace, err := pPrinter.GetBufferFreeSpace()
-				if err != nil || freeSpace <= 0 {
-					continue
-				}
-
-				targetLoad := freeSpace
-				if targetLoad > 30 {
-					targetLoad = 30
-				}
-
-				var pending []models.TaskCode
-				var assignErr error
-
-				if len(printers) == 1 {
-					pending, assignErr = tp.Store.FetchAndAssignCodes(taskID, pCfg.ID, targetLoad)
-				} else {
-					pending, assignErr = tp.Store.FetchAndAssignCodesAlternating(taskID, pCfg.ID, pCfg.Role, targetLoad)
-				}
-
-				if assignErr != nil || len(pending) == 0 {
-					continue
-				}
-
-				var compositePayloads []string
-				var compositeFields string
-
-				if pCfg.DriverType == "videojet" {
-					dynamicField, _ := tp.Store.GetTaskDynamicField(taskID)
-					staticJSONStr, _ := tp.Store.GetTaskStaticFieldsJSON(taskID)
-					var staticFields map[string]string
-					if staticJSONStr != "" {
-						_ = json.Unmarshal([]byte(staticJSONStr), &staticFields)
-					}
-
-					for _, item := range pending {
-						fields, payload := PrepareDynamicPipeline(dynamicField, staticFields, item.Code)
-						compositeFields = fields
-						compositePayloads = append(compositePayloads, payload)
-					}
-				} else {
-					compositeFields, _ = tp.Store.GetTaskDynamicField(taskID)
-					if compositeFields == "" {
-						compositeFields = "DATAMATRIX"
-					}
-					for _, item := range pending {
-						compositePayloads = append(compositePayloads, item.Code)
-					}
-				}
-
-				startIndex := pending[0].PrinterIndex
-
-				loaded, err := pPrinter.PrintBatchIndexed(compositeFields, startIndex, compositePayloads)
-				if err != nil {
-					slog.Error("Pumper: Ошибка отправки пакета", "printer", pCfg.Name, "err", err)
-				} else if loaded > 0 {
-					slog.Debug("Pumper: Пачка загружена", "printer", pCfg.Name, "loaded", loaded)
+			for _, cfg := range printers {
+				if err := tp.sendBatch(lineID, taskID, cfg, len(printers) == 1, 30); err != nil && !errors.Is(err, ErrLineFeedBlocked) {
+					slog.Error("Ошибка подачи", "task_id", taskID, "printer_id", cfg.ID, "err", err)
 				}
 			}
 		}
@@ -419,67 +283,45 @@ func (tp *TaskProcessor) RunDefaultPumper(ctx context.Context, lineID, taskID in
 
 func (tp *TaskProcessor) stopTaskTracking(taskID int) {
 	tp.activeMu.Lock()
-	delete(tp.activeTasks, taskID)
+	if tp.activeTasks[taskID] > 1 {
+		tp.activeTasks[taskID]--
+	} else {
+		delete(tp.activeTasks, taskID)
+	}
 	tp.activeMu.Unlock()
 }
 
-func (tp *TaskProcessor) RunBizerbaFastPumper(ctx context.Context, lineID, taskID, printerID int, bDriver *bizerba.Driver) {
+func (tp *TaskProcessor) RunBizerbaFastPumper(ctx context.Context, lineID, taskID, printerID int, driver *bizerba.Driver) {
 	defer tp.stopTaskTracking(taskID)
-	slog.Info("BIZERBA-PUMPER: Запущен реактивный буферный насос", "line_id", lineID, "printer_id", printerID)
-
+	cfg, ok := tp.Manager.GetPrinterConfig(printerID)
+	if !ok {
+		return
+	}
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
-
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 			status, err := tp.Store.GetTaskStatus(taskID)
-			if err != nil || status == "stopped" || status == "completed" {
+			if err != nil || taskTerminal(status) {
 				return
 			}
-
-			freeSpace, err := bDriver.GetBufferFreeSpace()
-			if err != nil || freeSpace <= 0 {
-				continue
-			}
-
-			targetLoad := freeSpace
-			if targetLoad > 5 {
-				targetLoad = 5
-			}
-
-			pending, err := tp.Store.FetchAndAssignCodes(taskID, printerID, targetLoad)
-			if err != nil || len(pending) == 0 {
-				continue
-			}
-
-			var codes []string
-			startIndex := pending[0].PrinterIndex
-			for _, item := range pending {
-				cleanCode := strings.TrimSpace(item.Code)
-				if idx := strings.Index(cleanCode, "|"); idx != -1 {
-					cleanCode = cleanCode[:idx]
-				}
-				codes = append(codes, cleanCode)
-			}
-
-			_, err = bDriver.PrintBatchIndexed("DATAMATRIX", startIndex, codes)
-			if err != nil {
-				slog.Error("BIZERBA-PUMPER: Ошибка отправки пакета в драйвер", "err", err)
-				time.Sleep(200 * time.Millisecond)
+			if err := tp.sendBatch(lineID, taskID, cfg, true, 5); err != nil && !errors.Is(err, ErrLineFeedBlocked) {
+				slog.Error("Ошибка подачи Bizerba", "task_id", taskID, "err", err)
 			}
 		}
 	}
 }
 
 type PrinterManager struct {
-	mu       sync.RWMutex
-	printers map[int]Printer
-	configs  map[int]models.PrinterConfig
-	states   map[int]models.PrinterState
-	logs     []models.LogEntry
+	faultHandler func(int, error)
+	mu           sync.RWMutex
+	printers     map[int]Printer
+	configs      map[int]models.PrinterConfig
+	states       map[int]models.PrinterState
+	logs         []models.LogEntry
 }
 
 func NewPrinterManager() *PrinterManager {
@@ -610,6 +452,16 @@ func (pm *PrinterManager) BackgroundPoller(ctx context.Context, store *storage.S
 			}
 
 			status, err := p.GetStatus()
+			upper := strings.ToUpper(status)
+			if strings.Contains(upper, "ОШИБ") || strings.Contains(upper, "ERROR") || strings.Contains(upper, "OFFLINE") || strings.Contains(upper, "ОФФЛАЙН") {
+				pm.reportPrinterFault(id, fmt.Errorf("состояние принтера: %s", status))
+			}
+			if err != nil {
+				pm.reportPrinterFault(id, err)
+			}
+			if continuity, ok := p.(interface{ QueueContinuityError() error }); ok {
+				pm.reportPrinterFault(id, continuity.QueueContinuityError())
+			}
 			var ribbon, queue, speed, curCount, curTemplate string
 
 			if err == nil {
@@ -620,13 +472,14 @@ func (pm *PrinterManager) BackgroundPoller(ctx context.Context, store *storage.S
 					queue = strconv.Itoa(free)
 				} else {
 					queue = "N/A"
+					pm.reportPrinterFault(id, errSpace)
 				}
 
 				speed, _ = p.GetPrintSpeed()
 				curCount, _ = p.GetCurrentPrintCount()
 				curTemplate, _ = p.GetCurrentTemplate()
 
-				if cfg.DriverType != "valentine_nice" && lineMap != nil {
+				if lineMap != nil {
 					if lineID, ok := lineMap[id]; ok {
 						activeTaskID, errTask := store.GetActiveTaskByLine(lineID)
 						if errTask == nil && activeTaskID > 0 {

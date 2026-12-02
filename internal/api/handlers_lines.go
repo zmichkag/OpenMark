@@ -2,8 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"rovnoMark/internal/models"
+	"rovnoMark/internal/storage"
 )
 
 func (s *Server) handleLines(w http.ResponseWriter, r *http.Request) {
@@ -23,7 +25,13 @@ func (s *Server) handleLines(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		unlock := s.processor().LockEquipmentChanges()
+		defer unlock()
 		if err := s.store.SaveLine(l); err != nil {
+			if errors.Is(err, storage.ErrLineBusy) {
+				sendJSONError(w, http.StatusConflict, "Настройку паузы можно менять только на свободной линии")
+				return
+			}
 			sendJSONError(w, http.StatusInternalServerError, "Ошибка сохранения линии: "+err.Error())
 			return
 		}
@@ -57,7 +65,13 @@ func (s *Server) handleAssignments(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		unlock := s.processor().LockEquipmentChanges()
+		defer unlock()
 		if err := s.store.AssignPrinterToLine(req.LineID, req.PrinterID, req.Role); err != nil {
+			if errors.Is(err, storage.ErrLineBusy) {
+				sendJSONError(w, http.StatusConflict, "Оборудование занятой линии изменять нельзя")
+				return
+			}
 			sendJSONError(w, http.StatusInternalServerError, "Ошибка БД: "+err.Error())
 			return
 		}

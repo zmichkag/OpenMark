@@ -27,6 +27,8 @@ func (s *Server) InitRoutes() http.Handler {
 	mux.HandleFunc("/api/task/create", s.handleTaskCreate)
 	mux.HandleFunc("/api/task/append", s.handleTaskAppend)
 	mux.HandleFunc("/api/task/stop", s.handleTaskStop)
+	mux.HandleFunc("/api/task/pause", s.handleTaskPause)
+	mux.HandleFunc("/api/task/resume", s.handleTaskResume)
 	mux.HandleFunc("/api/task/info", s.handleTaskInfo)
 	mux.HandleFunc("/api/task/active", s.handleTaskActive)
 	mux.HandleFunc("/api/code/info", s.handleCodeInfo)

@@ -71,6 +71,8 @@ type Driver struct {
 	recordGXNET   bool
 	capturePaused bool
 	closed        bool
+	sendGuard     func() (release func(), allowed bool)
+	sendFailure   func(error)
 	captureStop   chan struct{}
 	captureDone   chan struct{}
 }
@@ -599,9 +601,29 @@ func (d *Driver) runSession(s *markSession, capacity int, staticFields map[strin
 		return nil
 	}
 
-	installNext := func() error {
+	installNext := func() (sendErr error) {
 		if active != nil || len(pending) == 0 {
 			return nil
+		}
+		d.mu.RLock()
+		guard := d.sendGuard
+		d.mu.RUnlock()
+		if guard != nil {
+			release, allowed := guard()
+			if !allowed {
+				return nil
+			}
+			defer func() {
+				if sendErr != nil {
+					d.mu.RLock()
+					failed := d.sendFailure
+					d.mu.RUnlock()
+					if failed != nil {
+						failed(sendErr)
+					}
+				}
+				release()
+			}()
 		}
 		next := pending[0]
 		pending = pending[1:]
@@ -670,6 +692,13 @@ func (d *Driver) runSession(s *markSession, capacity int, staticFields map[strin
 			}
 		}
 
+		// A paused pending queue is retained in RAM. Recheck admission without
+		// requiring a new enqueue or replaying the initial session setup.
+		if err := installNext(); err != nil {
+			s.setError(err)
+			_ = sendWrite(conn, "A!GWC3", "0", d.timeout)
+			return
+		}
 		payload, status, receiveErr := conn.ReceiveOne(spontaneousQueue, receivePollTimeout)
 		if receiveErr != nil {
 			s.setError(receiveErr)

@@ -12,11 +12,9 @@ import (
 	"rovnoMark/internal/core"
 	"rovnoMark/internal/core/marking"
 	"rovnoMark/internal/models"
+	"rovnoMark/internal/storage"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
-	"time"
 )
 
 func (s *Server) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
@@ -51,6 +49,23 @@ func (s *Server) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Busy requests are rejected immediately, never queued behind STOP cleanup.
+	busyID, err := s.store.GetActiveTaskByLine(lineID)
+	if err != nil {
+		sendJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if busyID != 0 {
+		sendJSONError(w, http.StatusConflict, fmt.Sprintf("Линия %d уже занята задачей %d. Сначала остановите её.", lineID, busyID))
+		return
+	}
+	command, err := s.processor().AcquireTaskCommand(r.Context(), lineID, 0, false)
+	if err != nil {
+		s.taskControlError(w, 0, err)
+		return
+	}
+	defer command.Finish()
+
 	activeID, err := s.store.GetActiveTaskByLine(lineID)
 	if err != nil {
 		sendJSONError(w, http.StatusInternalServerError, "Ошибка проверки занятости линии")
@@ -70,9 +85,16 @@ func (s *Server) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 	staticBytes, _ := json.Marshal(req.StaticFields)
 	taskID, err := s.store.CreateTask(lineID, req.TemplateName, req.DynamicFieldName, string(staticBytes), req.RndText)
 	if err != nil {
+		if errors.Is(err, storage.ErrLineBusy) {
+			activeID, _ := s.store.GetActiveTaskByLine(lineID)
+			sendJSONError(w, http.StatusConflict, fmt.Sprintf("Линия %d уже занята задачей %d. Сначала остановите её.", lineID, activeID))
+			return
+		}
 		sendJSONError(w, http.StatusInternalServerError, "Ошибка БД при создании задачи: "+err.Error())
 		return
 	}
+
+	command.BindTask(int(taskID))
 
 	badStatuses := []string{
 		"TIMEOUT", "INITIALIZING", "STARTING",
@@ -82,7 +104,7 @@ func (s *Server) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 	for _, pCfg := range printersInLine {
 		p := s.manager.GetPrinter(pCfg.ID)
 		if p == nil {
-			_ = s.store.SetTaskStatus(int(taskID), models.TaskStateFailed)
+			_ = s.store.TransitionTaskStatus(int(taskID), models.TaskStateInitializing, models.TaskStateFailed)
 			sendJSONError(w, http.StatusConflict, fmt.Sprintf("Принтер %s не зарегистрирован в системе или отключен", pCfg.Name))
 			return
 		}
@@ -96,7 +118,7 @@ func (s *Server) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 		for _, bad := range badStatuses {
 			if strings.Contains(checkString, bad) {
 				slog.Warn("Принтер забракован перед стартом задачи", "printer", pCfg.Name, "status", status, "err", err)
-				_ = s.store.SetTaskStatus(int(taskID), models.TaskStateFailed)
+				_ = s.store.TransitionTaskStatus(int(taskID), models.TaskStateInitializing, models.TaskStateFailed)
 				sendJSONError(w, http.StatusServiceUnavailable, fmt.Sprintf(
 					"Принтер %s не готов к работе (состояние: %s). Проверьте подключение.", pCfg.Name, status,
 				))
@@ -107,7 +129,7 @@ func (s *Server) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 		if req.DynamicFieldName == "" {
 			_ = p.ClearQueue()
 			if err := p.SelectTemplate(req.TemplateName, req.StaticFields); err != nil {
-				_ = s.store.SetTaskStatus(int(taskID), models.TaskStateFailed)
+				_ = s.store.TransitionTaskStatus(int(taskID), models.TaskStateInitializing, models.TaskStateFailed)
 				sendJSONError(w, http.StatusInternalServerError, fmt.Sprintf("Ошибка установки шаблона на %s: %v", pCfg.Name, err))
 				return
 			}
@@ -118,14 +140,14 @@ func (s *Server) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 			}
 
 			if err := p.SelectTemplate(req.TemplateName, selectFields); err != nil {
-				_ = s.store.SetTaskStatus(int(taskID), models.TaskStateFailed)
+				_ = s.store.TransitionTaskStatus(int(taskID), models.TaskStateInitializing, models.TaskStateFailed)
 				sendJSONError(w, http.StatusInternalServerError, fmt.Sprintf("Ошибка макета на %s: %v", pCfg.Name, err))
 				return
 			}
 
 			compositeFields, _ := core.PrepareDynamicPipeline(req.DynamicFieldName, req.StaticFields, "")
 			if err := p.InitSession(compositeFields, 1000, req.StaticFields); err != nil {
-				_ = s.store.SetTaskStatus(int(taskID), models.TaskStateFailed)
+				_ = s.store.TransitionTaskStatus(int(taskID), models.TaskStateInitializing, models.TaskStateFailed)
 				sendJSONError(w, http.StatusInternalServerError, fmt.Sprintf("Ошибка инициализации сессии на %s: %v", pCfg.Name, err))
 				return
 			}
@@ -145,7 +167,10 @@ func (s *Server) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 		_ = s.store.SaveEventLog(&lineID, &pCfg.ID, "info", fmt.Sprintf("СТАРТ ЗАДАЧИ #%d: одометр %s = %d", taskID, pCfg.Name, totalPrints))
 	}
 
-	_ = s.store.SetTaskStatus(int(taskID), models.TaskStateActive)
+	if err := command.Commit(func() error { return s.store.ActivateReadyTask(int(taskID)) }); err != nil {
+		s.taskControlError(w, int(taskID), err)
+		return
+	}
 
 	sendJSON(w, http.StatusOK, map[string]interface{}{
 		"status":   "ready",
@@ -216,17 +241,45 @@ func (s *Server) handleTaskAppend(w http.ResponseWriter, r *http.Request) {
 		inboundItems = append(inboundItems, item)
 	}
 
-	if err := s.store.AppendTaskCodes(taskID, inboundItems); err != nil {
-		slog.Error("Append: Ошибка записи в БД", "task_id", taskID, "err", err)
-		sendJSONError(w, http.StatusInternalServerError, "Ошибка БД при сохранении кодов")
+	c, err := s.store.GetTaskControl(taskID)
+	if err != nil {
+		s.taskControlError(w, taskID, err)
 		return
 	}
-
-	_ = s.store.SetTaskStatus(taskID, models.TaskStateActive)
-
-	lineID, err := s.store.GetLineIDByTask(taskID)
-	if err == nil {
-		s.taskProcessor.StartPumping(context.Background(), lineID, taskID)
+	command, err := s.processor().AcquireTaskCommand(r.Context(), c.LineID, taskID, false)
+	if err != nil {
+		s.taskControlError(w, taskID, err)
+		return
+	}
+	defer command.Finish()
+	err = command.Commit(func() error {
+		var err error
+		c, err = s.store.GetTaskControl(taskID)
+		if err != nil {
+			return err
+		}
+		if c.Status != models.TaskStateInitializing && c.Status != models.TaskStateActive && c.Status != models.TaskStatePausing && c.Status != models.TaskStatePaused {
+			return storage.ErrTaskStateConflict
+		}
+		if err := s.store.AppendTaskCodes(taskID, inboundItems); err != nil {
+			return err
+		}
+		if c.Status == models.TaskStateInitializing {
+			if err := s.store.ActivateReadyTask(taskID); err != nil {
+				return err
+			}
+			c.Status = models.TaskStateActive
+		}
+		return nil
+	})
+	if err != nil {
+		s.taskControlError(w, taskID, err)
+		return
+	}
+	pumperStarted := false
+	if c.Status == models.TaskStateActive && c.ResumeBlockReason == "" && command.Check() == nil {
+		s.processor().StartPumping(context.Background(), c.LineID, taskID)
+		pumperStarted = s.processor().IsPumping(taskID)
 	}
 
 	rndText, _ := s.store.GetRndTextByTask(taskID)
@@ -234,194 +287,11 @@ func (s *Server) handleTaskAppend(w http.ResponseWriter, r *http.Request) {
 	sendJSON(w, http.StatusOK, map[string]interface{}{
 		"status":         "received",
 		"count":          len(inboundItems),
-		"pumper_started": true,
+		"pumper_started": pumperStarted,
+		"task_status":    c.Status,
 		"rnd_text":       rndText,
 		"gs1_validated":  s.validateGS1,
 	})
-}
-
-func (s *Server) handleTaskStop(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost && r.Method != http.MethodGet {
-		sendJSONError(w, http.StatusMethodNotAllowed, "Метод не поддерживается")
-		return
-	}
-
-	taskID, err := strconv.Atoi(r.URL.Query().Get("task_id"))
-	if err != nil || taskID <= 0 {
-		sendJSONError(w, http.StatusBadRequest, "Неверный или отсутствующий ID задачи")
-		return
-	}
-
-	lineID, err := s.store.GetLineIDByTask(taskID)
-	if err != nil {
-		sendJSONError(w, http.StatusNotFound, fmt.Sprintf("Задача с ID %d не найдена", taskID))
-		return
-	}
-
-	currentStatus, err := s.store.GetTaskStatus(taskID)
-	if err != nil {
-		sendJSONError(w, http.StatusNotFound, fmt.Sprintf("Задача с ID %d не найдена", taskID))
-		return
-	}
-
-	if currentStatus == "stopped" || currentStatus == "completed" {
-		sendJSONError(w, http.StatusBadRequest, fmt.Sprintf("Задача уже находится в статусе '%s'", currentStatus))
-		return
-	}
-
-	// ------------------------------------------------------------------
-	// ШАГ 1: МГНОВЕННО ОТСЕКАЕМ НАСОСЫ (PUMPER)
-	// ------------------------------------------------------------------
-	if err := s.store.SetTaskStatus(taskID, models.TaskStateStopped); err != nil {
-		sendJSONError(w, http.StatusInternalServerError, "Ошибка при сохранении статуса задачи: "+err.Error())
-		return
-	}
-
-	// Даем время асинхронным драйверам (Valentin TD, Markem Async, Bizerba)
-	// дочитать хвост подтверждений из TCP-сокетов перед снятием финального индекса
-	time.Sleep(300 * time.Millisecond)
-
-	slog.Info("[STOP] Статус задачи изменен на 'stopped'. Опрос и сведение баланса линии...",
-		"task_id", taskID, "line_id", lineID)
-
-	// ------------------------------------------------------------------
-	// ШАГ 2: ПАРАЛЛЕЛЬНЫЙ ОПРОС ОДОМЕТРОВ, СВЕРКА В БД И СБРОС БУФЕРОВ
-	// ------------------------------------------------------------------
-	printers, err := s.store.GetPrintersByLine(lineID)
-	if err != nil {
-		slog.Error("[STOP] Ошибка получения принтеров линии", "line_id", lineID, "err", err)
-	}
-
-	report := make(map[string]interface{})
-	var reportMu sync.Mutex
-	var totalReturnedCodes int64 = 0
-	var printerErrors []string
-	var wg sync.WaitGroup
-
-	// Таймаут на физический опрос всех железок — максимум 3 секунды
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-	defer cancel()
-
-	for _, pCfg := range printers {
-		wg.Add(1)
-		go func(cfg models.PrinterConfig) {
-			defer wg.Done()
-
-			p := s.manager.GetPrinter(cfg.ID)
-			if p == nil {
-				reportMu.Lock()
-				report[cfg.Name] = map[string]interface{}{"status": "offline_skipped"}
-				printerErrors = append(printerErrors, fmt.Sprintf("принтер %s отключен от менеджера", cfg.Name))
-				reportMu.Unlock()
-				return
-			}
-
-			doneChan := make(chan struct{})
-			var lastIdx int
-			var finalTotal int64 = -1
-			var pollErr error
-
-			go func() {
-				defer close(doneChan)
-				// 1. Получаем индекс последней фактически отпечатанной этикетки
-				lastIdx, pollErr = p.GetLastPrintedIndex()
-				if pollErr != nil {
-					return
-				}
-				// 2. Снимаем абсолютный аппаратный счетчик
-				finalTotal, _ = p.GetTotalPrints()
-			}()
-
-			select {
-			case <-doneChan:
-				if pollErr != nil {
-					slog.Error("[STOP] Ошибка чтения одометра", "printer", cfg.Name, "err", pollErr)
-					reportMu.Lock()
-					report[cfg.Name] = map[string]interface{}{"status": "error", "error": pollErr.Error()}
-					printerErrors = append(printerErrors, fmt.Sprintf("ошибка опроса %s: %v", cfg.Name, pollErr))
-					reportMu.Unlock()
-					return
-				}
-
-				// 3. Записываем снапшот одометра в Master DB для истории аудита
-				if finalTotal >= 0 {
-					_ = s.store.RecordPrinterCounterSnapshot(taskID, lineID, cfg.ID, "stop", finalTotal)
-					_ = s.store.SaveEventLog(&lineID, &cfg.ID, "info",
-						fmt.Sprintf("СТОП ЗАДАЧИ #%d: одометр %s = %d", taskID, cfg.Name, finalTotal))
-				}
-
-				// 4. АТОМАРНАЯ СВЕРКА В SQLite:
-				// - printer_index <= lastIdx -> 'printed'
-				// - остальное из буфера -> возвращается в 'pending'
-				res, errReconcile := s.store.ReconcileAndFinalizeTaskCodes(taskID, cfg.ID, lastIdx)
-				if errReconcile != nil {
-					slog.Error("[STOP] Сбой сведения баланса в БД", "printer", cfg.Name, "err", errReconcile)
-				}
-
-				// 5. ОЧИСТКА БУФЕРА ЖЕЛЕЗКИ СТРОГО ПОСЛЕ ФИКСАЦИИ В БД
-				_ = p.ClearQueue()
-
-				returned := 0
-				if res != nil {
-					returned = res.ReturnedCodes
-				}
-
-				reportMu.Lock()
-				atomic.AddInt64(&totalReturnedCodes, int64(returned))
-				report[cfg.Name] = map[string]interface{}{
-					"status":              "cleared",
-					"last_printed_index":  lastIdx,
-					"hardware_counter":    finalTotal,
-					"reverted_to_pending": returned,
-				}
-				reportMu.Unlock()
-
-			case <-ctx.Done():
-				slog.Warn("[STOP] Принтер завис и не ответил за 3 секунды", "printer", cfg.Name)
-				reportMu.Lock()
-				report[cfg.Name] = map[string]interface{}{"status": "timeout"}
-				printerErrors = append(printerErrors, fmt.Sprintf("принтер %s не ответил по таймауту", cfg.Name))
-				reportMu.Unlock()
-			}
-		}(pCfg)
-	}
-
-	wg.Wait()
-
-	// ------------------------------------------------------------------
-	// ШАГ 3: ИТОГОВЫЙ СРЕЗ ПАРТИИ ИЗ БАЗЫ (ИСТИНА ПЕРВОЙ ИНСТАНЦИИ)
-	// ------------------------------------------------------------------
-	taskInfo, errInfo := s.store.GetTaskInfo(r.Context(), taskID)
-	totalPrinted := 0
-	totalPending := 0
-	if errInfo == nil {
-		if val, ok := taskInfo["printed_count"].(int); ok {
-			totalPrinted = val
-		}
-		if val, ok := taskInfo["pending_count"].(int); ok {
-			totalPending = val
-		}
-	}
-
-	rndText, _ := s.store.GetRndTextByTask(taskID)
-
-	response := map[string]interface{}{
-		"task_id":               taskID,
-		"line_id":               lineID,
-		"status":                "stopped",
-		"timestamp":             time.Now().Format(time.RFC3339),
-		"total_confirmed":       totalPrinted,       // Честное суммарное количество напечатанных кодов
-		"remaining_pending":     totalPending,       // Сколько кодов готово к повторной печати
-		"buffer_reverted_total": totalReturnedCodes, // Сколько кодов было спасено из очередей
-		"printers_report":       report,
-		"rnd_text":              rndText,
-	}
-
-	if len(printerErrors) > 0 {
-		response["warnings"] = printerErrors
-	}
-
-	sendJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) handleTaskInfo(w http.ResponseWriter, r *http.Request) {

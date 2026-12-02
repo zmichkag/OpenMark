@@ -493,10 +493,17 @@ func (d *NiceLabelDriver) ClearQueue() error {
 
 // --- Контракт core.Printer ---
 
-func (d *NiceLabelDriver) GetStatus() (string, error)                        { return "ГОТОВ", nil }
-func (d *NiceLabelDriver) GetBufferFreeSpace() (int, error)                  { return 1, nil }
-func (d *NiceLabelDriver) GetLastPrintedIndex() (int, error)                 { return d.lastCount, nil }
-func (d *NiceLabelDriver) GetTotalPrints() (int64, error)                    { return int64(d.lastCount), nil }
+func (d *NiceLabelDriver) GetStatus() (string, error)       { return "ГОТОВ", nil }
+func (d *NiceLabelDriver) GetBufferFreeSpace() (int, error) { return 1, nil }
+func (d *NiceLabelDriver) GetLastPrintedIndex() (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.lastCount, nil
+}
+func (d *NiceLabelDriver) GetTotalPrints() (int64, error) {
+	count, err := d.GetLastPrintedIndex()
+	return int64(count), err
+}
 func (d *NiceLabelDriver) UpdateStaticFields(f map[string]string) error      { return nil }
 func (d *NiceLabelDriver) PrintTemplate(t string, f map[string]string) error { return nil }
 func (d *NiceLabelDriver) GetTemplates() ([]string, error)                   { return []string{d.curTemplate}, nil }

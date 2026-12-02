@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -116,6 +115,10 @@ func runApp(ctx context.Context, port int, dataDir string, mode storage.StorageM
 	}()
 
 	taskProcessor := &core.TaskProcessor{Store: store, Manager: manager}
+	if err := taskProcessor.RecoverTasks(); err != nil {
+		return fmt.Errorf("не удалось безопасно восстановить задания: %w", err)
+	}
+	manager.SetFaultHandler(taskProcessor.PrinterFault)
 
 	// 1. Инициализация принтеров и весов
 	savedPrinters, errPrinters := store.GetAllPrinters()
@@ -161,20 +164,7 @@ func runApp(ctx context.Context, port int, dataDir string, mode storage.StorageM
 	go manager.BackgroundPoller(ctx, store)
 	manager.StartTelemetryCollector(store, 5*time.Minute)
 
-	// 4. Восстановление активных заданий конвейера (Pumper Recovery)
-	time.Sleep(500 * time.Millisecond)
-
-	activeTasks, err := store.GetActiveTasks(0, 0)
-	if err == nil && len(activeTasks) > 0 {
-		slog.Info("Обнаружены активные задачи в БД. Восстановление фоновых насосов...", "count", len(activeTasks))
-		for _, taskMap := range activeTasks {
-			taskID, _ := strconv.Atoi(fmt.Sprintf("%v", taskMap["task_id"]))
-			lineID, _ := strconv.Atoi(fmt.Sprintf("%v", taskMap["line_id"]))
-			if taskID > 0 && lineID > 0 {
-				taskProcessor.StartPumping(context.Background(), lineID, taskID)
-			}
-		}
-	}
+	go taskProcessor.MonitorPaused(ctx)
 
 	// 5. Подготовка встроенных веб-интерфейсов
 	contentUI, _ := fs.Sub(ui.FS, ".")

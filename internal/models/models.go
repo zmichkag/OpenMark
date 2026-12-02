@@ -104,11 +104,12 @@ type ScannerRead struct {
 }
 
 type LineConfig struct {
-	ID          int    `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	IsActive    bool   `json:"is_active"`
-	IsDeleted   bool   `json:"is_deleted"`
+	PauseResumeEnabled bool   `json:"pause_resume_enabled"`
+	ID                 int    `json:"id"`
+	Name               string `json:"name"`
+	Description        string `json:"description"`
+	IsActive           bool   `json:"is_active"`
+	IsDeleted          bool   `json:"is_deleted"`
 }
 
 type PrinterState struct {
@@ -160,15 +161,17 @@ func (item *InboundCodeItem) UnmarshalJSON(data []byte) error {
 }
 
 type TaskCode struct {
-	ID           int       `json:"id"`
-	TaskID       int       `json:"task_id"`
-	PrinterID    int       `json:"printer_id"`
-	Code         string    `json:"code"`
-	Weight       string    `json:"weight,omitempty"`
-	ExternalID   string    `json:"ext_id"`
-	Status       string    `json:"status"`
-	PrinterIndex int       `json:"printer_index"`
-	PrintedAt    time.Time `json:"printed_at"`
+	SendAttemptedAt string    `json:"send_attempted_at,omitempty"`
+	DeliveryState   string    `json:"delivery_state,omitempty"`
+	ID              int       `json:"id"`
+	TaskID          int       `json:"task_id"`
+	PrinterID       int       `json:"printer_id"`
+	Code            string    `json:"code"`
+	Weight          string    `json:"weight,omitempty"`
+	ExternalID      string    `json:"ext_id"`
+	Status          string    `json:"status"`
+	PrinterIndex    int       `json:"printer_index"`
+	PrintedAt       time.Time `json:"printed_at"`
 }
 
 type EventLogItem struct {
@@ -234,6 +237,9 @@ const (
 	TaskStateCreated      TaskState = "created"
 	TaskStateInitializing TaskState = "ready"
 	TaskStateActive       TaskState = "active"
+	TaskStatePausing      TaskState = "pausing"
+	TaskStatePaused       TaskState = "paused"
+	TaskStateStopping     TaskState = "stopping"
 	TaskStateCompleted    TaskState = "completed"
 	TaskStateStopped      TaskState = "stopped"
 	TaskStateFailed       TaskState = "failed"
