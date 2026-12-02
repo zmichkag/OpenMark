@@ -311,3 +311,51 @@ func (s *Store) GetRecentScannerReads(scannerID, limit int) ([]models.ScannerRea
 	}
 	return reads, rows.Err()
 }
+
+// RecordScannerNoRead фиксирует аппаратный NoRead (для камер в режиме hardware)
+// со статусом 'no_read' без искажения счётчиков успешных сканов.
+func (s *Store) RecordScannerNoRead(scanner models.ScannerConfig, rawData []byte, readAt time.Time) (*models.ScannerRead, error) {
+	if readAt.IsZero() {
+		readAt = time.Now()
+	}
+	readAt = readAt.UTC()
+	if rawData == nil {
+		rawData = []byte("NoRead")
+	}
+
+	taskID, err := s.GetActiveTaskByLine(scanner.LineID)
+	if err != nil {
+		return nil, fmt.Errorf("ошибка поиска активной задачи линии ID=%d: %w", scanner.LineID, err)
+	}
+	var nullableTaskID interface{}
+	if taskID > 0 {
+		nullableTaskID = taskID
+	}
+
+	db := s.getCodesDB()
+	result, err := db.Exec(`
+		INSERT INTO scanner_reads (
+			scanner_id, line_id, task_id, code, raw_data, match_status, read_at
+		) VALUES (?, ?, ?, 'NoRead', ?, 'no_read', ?)`,
+		scanner.ID, scanner.LineID, nullableTaskID, rawData, readAt)
+	if err != nil {
+		return nil, fmt.Errorf("ошибка сохранения NoRead сканера ID=%d: %w", scanner.ID, err)
+	}
+	readID, err := result.LastInsertId()
+	if err != nil {
+		return nil, fmt.Errorf("ошибка получения ID записи NoRead: %w", err)
+	}
+
+	read := &models.ScannerRead{
+		ID:          int(readID),
+		ScannerID:   scanner.ID,
+		LineID:      scanner.LineID,
+		Code:        "NoRead",
+		MatchStatus: "no_read",
+		ReadAt:      readAt,
+	}
+	if taskID > 0 {
+		read.TaskID = &taskID
+	}
+	return read, nil
+}
