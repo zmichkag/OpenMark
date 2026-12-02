@@ -712,7 +712,6 @@ func (pm *PrinterManager) BackgroundPoller(ctx context.Context, store *storage.S
 			pm.states[id] = newState
 			pm.mu.Unlock()
 		}
-		time.Sleep(2 * time.Second)
 	}
 }
 
