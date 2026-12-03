@@ -37,6 +37,41 @@ type TaskActionResult struct {
 	Message           string           `json:"message,omitempty"`
 }
 
+// TaskPauseControls is a read-only projection for polling the operator UI.
+// ResumeTask still performs fresh hardware checks before opening the feed.
+type TaskPauseControls struct {
+	CanPause  bool
+	CanResume bool
+	Busy      bool
+	Reason    string
+}
+
+func (tp *TaskProcessor) TaskPauseControls(taskID int) (TaskPauseControls, error) {
+	c, err := tp.Store.GetTaskControl(taskID)
+	if err != nil {
+		return TaskPauseControls{}, err
+	}
+	m := tp.commandLine(c.LineID)
+	m.mu.Lock()
+	busy := len(m.serial) != 0 || m.stopTaskID == taskID
+	m.mu.Unlock()
+	result := TaskPauseControls{Busy: busy, Reason: c.ResumeBlockReason}
+	if !c.PauseResumeEnabled || busy || c.ResumeBlockReason != "" {
+		return result, nil
+	}
+	result.CanPause = c.Status == models.TaskStateActive
+	if c.Status == models.TaskStatePaused {
+		tp.pauseMu.Lock()
+		saved := tp.pauseSnapshots[taskID]
+		tp.pauseMu.Unlock()
+		result.CanResume = saved != nil
+		if saved == nil {
+			result.Reason = "Продолжение невозможно: нет подтверждённой сессии паузы; состояние очереди неизвестно"
+		}
+	}
+	return result, nil
+}
+
 func actionResult(taskID int, c storage.TaskControl) TaskActionResult {
 	return TaskActionResult{TaskID: taskID, LineID: c.LineID, Status: c.Status, ResumeBlockReason: c.ResumeBlockReason}
 }

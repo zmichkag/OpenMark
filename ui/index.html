@@ -84,6 +84,8 @@
 
         .btn { background: #333; color: white; border: 1px solid #444; padding: 8px; border-radius: 4px; cursor: pointer; transition: 0.2s; }
         .btn:hover { background: #444; }
+        .task-command { padding:3px 8px; font-size:0.75rem; font-weight:bold; white-space:nowrap; }
+        .btn:disabled { cursor: default; opacity: 0.5; }
         .field { margin-bottom: 10px; }
         .field label { display: block; margin-bottom: 5px; color: var(--text-muted); }
         input, select, textarea { background: #2a2a2a; color: white; border: 1px solid #444; border-radius: 4px; box-sizing: border-box; padding: 8px; font-family: inherit; width: 100%; }
@@ -311,6 +313,9 @@
     <input type="hidden" id="l_id">
     <div class="field"><label>Название линии:</label><input type="text" id="l_name" placeholder="например, Линия нарезки 1"></div>
     <div class="field"><label>Описание / Участок:</label><input type="text" id="l_desc" placeholder="Цех фасовки"></div>
+    <div class="field"><label><input type="checkbox" id="l_pause_resume" style="width:auto;"> Разрешить паузу и продолжение задания</label>
+        <div style="font-size:0.75rem; color:var(--text-muted);">Можно изменить только при отсутствии незавершённого задания на линии.</div>
+    </div>
     <div style="display: flex; gap: 10px; margin-top: 15px;">
         <button class="btn" style="flex:1; background: var(--success);" onclick="saveLine()">СОХРАНИТЬ</button>
         <button class="btn" style="flex:1;" onclick="document.getElementById('line_modal').close()">ОТМЕНА</button>
@@ -457,8 +462,37 @@
     window.assignmentsList = [];
 
     let pendingStopTaskId = null;
+    const pendingPauseCommands = new Set();
+    const pendingStopCommands = new Set();
+    let activeTasksRequest = 0;
+
+    function disableTaskCommands(taskId) {
+        const card = document.querySelector(`[data-task-id="${taskId}"]`);
+        if (!card) return;
+        const pause = card.querySelector('[data-pause-command]');
+        if (pause) { pause.disabled = true; pause.textContent = '-----'; pause.style.color = 'var(--text-muted)'; pause.style.borderColor = 'var(--text-muted)'; }
+        const stop = card.querySelector('[data-stop-command]');
+        if (stop && pendingStopCommands.has(taskId)) stop.disabled = true;
+    }
+
+    window.pauseTask = async function(taskId, action) {
+        if (!['pause', 'resume'].includes(action) || pendingPauseCommands.has(taskId) || pendingStopCommands.has(taskId)) return;
+        pendingPauseCommands.add(taskId);
+        disableTaskCommands(taskId);
+        try {
+            const res = await fetch(`/api/task/${action}?task_id=${taskId}`, { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok) alert(data.resume_block_reason || data.error || 'Ошибка сервера');
+        } catch (e) {
+            alert('Ошибка связи: ' + e.message);
+        } finally {
+            pendingPauseCommands.delete(taskId);
+            await fetchActiveTasks();
+        }
+    };
 
     window.stopTask = function(taskId, lineId) {
+        if (pendingStopCommands.has(taskId)) return;
         pendingStopTaskId = taskId;
         const dialog = document.getElementById('stop_task_dialog');
         document.getElementById('stop_task_dialog_text').innerText = `Введите PIN для остановки задачи #${taskId}:`;
@@ -482,6 +516,9 @@
         }
 
         const taskId = pendingStopTaskId;
+        if (!taskId || pendingStopCommands.has(taskId)) return;
+        pendingStopCommands.add(taskId);
+        disableTaskCommands(taskId);
         closeStopTaskDialog();
 
         try {
@@ -493,6 +530,9 @@
             }
         } catch (e) {
             alert('Ошибка связи: ' + e.message);
+        } finally {
+            pendingStopCommands.delete(taskId);
+            await fetchActiveTasks();
         }
     };
 
@@ -627,10 +667,12 @@
     // 3. Опрос активных задач
     async function fetchActiveTasks() {
         const container = document.getElementById('tasks-list');
+        const request = ++activeTasksRequest;
         try {
             const res = await fetch('/api/task/active');
             if (!res.ok) throw new Error(`Ошибка сервера: ${res.status}`);
             let responseData = await res.json();
+            if (request !== activeTasksRequest) return;
             let tasks = [];
             if (responseData && responseData.tasks) {
                 tasks = responseData.tasks;
@@ -655,6 +697,11 @@
             updateTopBars(tasks);
 
             container.innerHTML = tasks.map(t => {
+                const busy = pendingPauseCommands.has(t.task_id) || pendingStopCommands.has(t.task_id) || t.command_pending;
+                const canPause = !busy && t.can_pause === true;
+                const canResume = !busy && t.can_resume === true;
+                const pauseColor = canPause ? 'var(--warning)' : canResume ? 'var(--success)' : 'var(--text-muted)';
+                const taskStatus = { pausing: 'Приостанавливается', paused: 'На паузе', stopping: 'Останавливается' }[t.status];
                 const line = window.linesMap[t.line_id] || {};
                 const printers = (line.printers || []).filter(p => p.is_active !== false);
                 const scanners = (line.scanners || []).filter(s => s.is_active !== false);
@@ -787,10 +834,17 @@
                                 Шаблон: <b style="color:var(--warning);">${t.template_name || '-'}</b>
                             </span>
                         </div>
-                        <button class="btn" style="border-color: var(--danger); color: var(--danger); padding:3px 8px; font-size:0.75rem; font-weight:bold; white-space:nowrap;" onclick="stopTask(${t.task_id}, ${t.line_id})">
+                        <div style="display:flex; gap:6px;">
+                        ${t.pause_resume_enabled ? `<button class="btn task-command" data-pause-command style="border-color:${pauseColor}; color:${pauseColor};" ${canPause || canResume ? '' : 'disabled'} title="${esc(t.resume_block_reason || '')}" onclick="pauseTask(${t.task_id}, '${canResume ? 'resume' : 'pause'}')">${canPause ? 'Пауза' : canResume ? 'Печать' : '-----'}</button>` : ''}
+                        <button class="btn task-command" data-stop-command style="border-color: var(--danger); color: var(--danger);" ${pendingStopCommands.has(t.task_id) ? 'disabled' : ''} onclick="stopTask(${t.task_id}, ${t.line_id})">
                             СТОП
                         </button>
+                        </div>
                     </div>
+
+                    ${taskStatus ? `<div style="font-size:0.8rem; color:var(--warning);">${taskStatus}</div>` : ''}
+                    ${['pausing', 'paused'].includes(t.status) ? '<div style="font-size:0.75rem; color:var(--text-muted);">Уже переданные принтеру этикетки ещё могут выйти</div>' : ''}
+                    ${t.resume_block_reason ? `<div style="font-size:0.75rem; color:var(--warning); overflow-wrap:anywhere;">${esc(t.resume_block_reason)}</div>` : ''}
 
                     <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background:#141414; padding: 6px 4px; border-radius: 5px; border: 1px solid #282828; font-family: monospace; font-size: 0.72rem; text-align: center;">
                         <div>
@@ -1117,6 +1171,7 @@
     function openLineModal(id = null) {
         const modal = document.getElementById('line_modal');
         document.getElementById('l_id').value = id || '';
+        document.getElementById('l_pause_resume').checked = !!(id && window.linesMap[id]?.pause_resume_enabled);
         if (id && window.linesMap[id]) {
             const l = window.linesMap[id];
             document.getElementById('l_name').value = l.name;
@@ -1135,6 +1190,7 @@
         const body = {
             name: document.getElementById('l_name').value.trim(),
             description: document.getElementById('l_desc').value.trim(),
+            pause_resume_enabled: document.getElementById('l_pause_resume').checked,
             is_active: true
         };
         if (idStr) body.id = parseInt(idStr);

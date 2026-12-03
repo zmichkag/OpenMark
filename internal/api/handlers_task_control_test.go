@@ -91,6 +91,56 @@ func controlRequest(h http.Handler, method, path, body string) *httptest.Respons
 	return r
 }
 
+func TestActiveTasksPauseControls(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprint(enabled), func(t *testing.T) {
+			s, h, line, task, _ := controlAPI(t, enabled, true)
+			read := func() map[string]any {
+				t.Helper()
+				r := controlRequest(h, http.MethodGet, "/api/task/active", "")
+				var tasks []map[string]any
+				if r.Code != 200 {
+					t.Fatalf("active=%d %s", r.Code, r.Body.String())
+				}
+				if err := json.Unmarshal(r.Body.Bytes(), &tasks); err != nil {
+					t.Fatal(err)
+				}
+				if len(tasks) != 1 {
+					t.Fatalf("tasks=%v", tasks)
+				}
+				return tasks[0]
+			}
+			if got := read(); got["can_pause"] != enabled || got["can_resume"] != false {
+				t.Fatalf("active=%v", got)
+			}
+			if !enabled {
+				return
+			}
+			r := controlRequest(h, http.MethodPost, fmt.Sprintf("/api/task/pause?task_id=%d", task), "")
+			if r.Code != 200 {
+				t.Fatalf("pause=%d %s", r.Code, r.Body.String())
+			}
+			if got := read(); got["can_pause"] != false || got["can_resume"] != true {
+				t.Fatalf("paused=%v", got)
+			}
+			cmd, err := s.processor().AcquireTaskCommand(context.Background(), line, task, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := read()
+			cmd.Finish()
+			if got["can_resume"] != false || got["command_pending"] != true {
+				t.Fatalf("busy=%v", got)
+			}
+			// A recreated processor has no session snapshot, as after a restart.
+			s.taskProcessor = &core.TaskProcessor{Store: s.store, Manager: s.manager}
+			if got := read(); got["can_resume"] != false || got["resume_block_reason"] == "" {
+				t.Fatalf("restart=%v", got)
+			}
+		})
+	}
+}
+
 func TestPauseResumeAPIAndAppendPreservePause(t *testing.T) {
 	s, h, _, task, p := controlAPI(t, true, true)
 	for i := 0; i < 2; i++ {

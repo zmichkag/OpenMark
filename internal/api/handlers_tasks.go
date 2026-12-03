@@ -357,6 +357,17 @@ func (s *Server) handleTaskActive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for _, task := range tasks {
+		controls, err := s.processor().TaskPauseControls(task["task_id"].(int))
+		if err != nil {
+			sendJSONError(w, http.StatusInternalServerError, "Ошибка чтения состояния задания: "+err.Error())
+			return
+		}
+		task["can_pause"] = controls.CanPause
+		task["can_resume"] = controls.CanResume
+		task["command_pending"] = controls.Busy
+		task["resume_block_reason"] = controls.Reason
+	}
 	sendJSON(w, http.StatusOK, tasks)
 }
 
