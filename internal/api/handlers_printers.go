@@ -4,11 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"rovnoMark/internal/drivers/extserver"
-	"rovnoMark/internal/drivers/markem"
-	"rovnoMark/internal/drivers/savema"
-	"rovnoMark/internal/drivers/valentine"
-	"rovnoMark/internal/drivers/videojet"
+	"rovnoMark/internal/core"
 	"rovnoMark/internal/models"
 	"strconv"
 	"strings"
@@ -22,34 +18,83 @@ func (s *Server) handlePrinters(w http.ResponseWriter, r *http.Request) {
 	}
 
 	states, logs := s.manager.GetDashboardData()
-	configs, _ := s.store.GetAllPrinters()
-	lines, _ := s.store.GetAllLines()
-	lineMap, _ := s.store.GetPrinterLineMap()
+	configs, err := s.store.GetAllPrinters()
+	if err != nil {
+		sendJSONError(w, http.StatusInternalServerError, "Ошибка получения принтеров: "+err.Error())
+		return
+	}
+	lines, err := s.store.GetAllLines()
+	if err != nil {
+		sendJSONError(w, http.StatusInternalServerError, "Ошибка получения линий: "+err.Error())
+		return
+	}
+	lineMap, err := s.store.GetPrinterLineMap()
+	if err != nil {
+		sendJSONError(w, http.StatusInternalServerError, "Ошибка получения привязок: "+err.Error())
+		return
+	}
+	scanners, err := s.store.GetAllScanners()
+	if err != nil {
+		sendJSONError(w, http.StatusInternalServerError, "Ошибка получения сканеров: "+err.Error())
+		return
+	}
 
 	type PrinterInfo struct {
 		models.PrinterConfig
 		models.PrinterState
 	}
+
+	type ScannerInfo struct {
+		models.ScannerConfig
+		core.ScannerStatus
+		GoodScansTask int
+	}
 	type LineGroup struct {
 		models.LineConfig
 		Printers []PrinterInfo `json:"printers"`
+		Scanners []ScannerInfo `json:"scanners"`
 	}
 
 	grouped := make(map[int][]PrinterInfo)
+	scannersByLine := make(map[int][]ScannerInfo)
+	scannerStates := make(map[int]core.ScannerStatus)
+	if s.scannerMgr != nil {
+		scannerStates = s.scannerMgr.GetDashboardData()
+	}
 	var allForUI []PrinterInfo
-	for _, cfg := range configs {
-		info := PrinterInfo{PrinterConfig: cfg, PrinterState: states[cfg.ID]}
+	for _, printerConfig := range configs {
+		if !printerConfig.IsActive {
+			continue
+		}
+		info := PrinterInfo{PrinterConfig: printerConfig, PrinterState: states[printerConfig.ID]}
 		allForUI = append(allForUI, info)
-		if lineID, ok := lineMap[cfg.ID]; ok {
+		if lineID, ok := lineMap[printerConfig.ID]; ok {
 			grouped[lineID] = append(grouped[lineID], info)
 		}
 	}
+	for _, scannerConfig := range scanners {
+		if !scannerConfig.IsActive {
+			continue
+		}
+		activeTaskID, _ := s.store.GetActiveTaskByLine(scannerConfig.LineID)
+		taskScans := s.store.GetScannerScansInTask(scannerConfig.ID, activeTaskID)
+
+		scannersByLine[scannerConfig.LineID] = append(scannersByLine[scannerConfig.LineID], ScannerInfo{
+			ScannerConfig: scannerConfig,
+			ScannerStatus: scannerStates[scannerConfig.ID],
+			GoodScansTask: taskScans,
+		})
+	}
 
 	var responseLines []LineGroup
-	for _, l := range lines {
+	for _, lineConfig := range lines {
+		if !lineConfig.IsActive {
+			continue
+		}
 		responseLines = append(responseLines, LineGroup{
-			LineConfig: l,
-			Printers:   grouped[l.ID],
+			LineConfig: lineConfig,
+			Printers:   grouped[lineConfig.ID],
+			Scanners:   scannersByLine[lineConfig.ID],
 		})
 	}
 
@@ -79,21 +124,14 @@ func (s *Server) handlePrintersAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.ID = int(newID)
 
-	switch cfg.DriverType {
-	case "savema":
-		s.manager.AddPrinter(cfg, savema.New(cfg.IP, cfg.Port))
-	case "videojet":
-		s.manager.AddPrinter(cfg, videojet.New(cfg.IP, cfg.Port))
-	case "valentine_nice":
-		s.manager.AddPrinter(cfg, valentine.NewNiceLabelDriver(cfg.ID, cfg.IP, cfg.Port))
-	case "markem":
-		s.manager.AddPrinter(cfg, markem.New(cfg.IP, cfg.Port, "Actor1"))
-	case "ext_server", "nicelabel_http":
-		s.manager.AddPrinter(cfg, extserver.New(cfg.IP, cfg.Port))
-	default:
+	// Создаем драйвер через централизованную фабрику
+	drv := core.CreateDriver(cfg, s.store)
+	if drv == nil {
 		sendJSONError(w, http.StatusBadRequest, "Неизвестный тип драйвера: "+cfg.DriverType)
 		return
 	}
+
+	s.manager.AddPrinter(cfg, drv)
 
 	sendJSON(w, http.StatusOK, map[string]interface{}{"printer_id": newID})
 }

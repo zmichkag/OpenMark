@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <title>AstraPRINT v0.9_ValentineBuild | Диспетчер</title>
+    <title>AstraPRINT Диспетчер</title>
     <style>
         :root {
             --bg-color: #121212;
@@ -24,7 +24,6 @@
         .tab-content { display: none; }
         .tab-content.active { display: block; }
 
-        /* ИСПРАВЛЕНИЕ: Многорядная сетка вместо горизонтального скролла */
         .columns-wrapper {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -59,7 +58,6 @@
             border-color: rgba(255, 193, 7, 0.2);
         }
 
-        /* Карточка принтера внутри колонки */
         .card { background: var(--surface); border-radius: 8px; padding: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.3); border-left: 5px solid var(--warning); display: flex; flex-direction: column; gap: 12px; }
         .card.online { border-left-color: var(--success); }
         .card.offline { border-left-color: var(--danger); }
@@ -68,27 +66,174 @@
         .status-badge { padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; font-weight: bold; background: #333; color: var(--warning); }
         .card.online .status-badge { color: var(--success); }
         .card.offline .status-badge { color: var(--danger); }
+        .equipment-label { margin: 0 0 10px; color: var(--text-muted); font-size: 0.72rem; font-weight: bold; letter-spacing: 0.08em; text-transform: uppercase; }
+        .scanner-card { background: #251f35; border-left-color: #8b5cf6; }
+        .scanner-card.online { border-left-color: #8b5cf6; }
+        .scanner-card.offline { border-left-color: #6d4bb5; opacity: 0.88; }
+        .scanner-card .status-badge { background: rgba(139, 92, 246, 0.16); color: #a78bfa; }
+        .scanner-card.online .status-badge { color: #a78bfa; }
+        .scanner-card.offline .status-badge { color: #a78bfa; }
+        .scanner-code { overflow-wrap: anywhere; color: #fff; font-weight: bold; }
+        .scanner-stats { margin: 10px 0; }
+        .scanner-stat { background: rgba(0, 0, 0, 0.22); border: 1px solid #403752; border-radius: 5px; padding: 8px; text-align: center; }
+        .scanner-stat-value { display: block; font-size: 1.15rem; font-weight: bold; }
+        .scanner-stat-label { display: block; margin-top: 2px; color: var(--text-muted); font-size: 0.68rem; font-weight: bold; letter-spacing: 0.05em; }
+        .scanner-stat.good .scanner-stat-value { color: var(--success); }
+        dialog { background: #181818; color: var(--text); border: 1px solid #444; border-radius: 8px; padding: 20px; width: min(760px, calc(100vw - 40px)); max-height: 80vh; overflow: auto; }
+        dialog::backdrop { background: rgba(0, 0, 0, 0.75); }
 
         .btn { background: #333; color: white; border: 1px solid #444; padding: 8px; border-radius: 4px; cursor: pointer; transition: 0.2s; }
         .btn:hover { background: #444; }
         .field { margin-bottom: 10px; }
         .field label { display: block; margin-bottom: 5px; color: var(--text-muted); }
         input, select, textarea { background: #2a2a2a; color: white; border: 1px solid #444; border-radius: 4px; box-sizing: border-box; padding: 8px; font-family: inherit; width: 100%; }
-        .task-card { background: #252525; border: 1px solid #333; border-radius: 6px; padding: 15px; margin-bottom: 15px; display: flex; flex-direction: column; gap: 10px; }
+        #tasks-list {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 15px;
+            align-items: stretch;
+        }
+
+        @media (max-width: 1400px) {
+            #tasks-list {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+
+        @media (max-width: 850px) {
+            #tasks-list {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .task-card {
+            background: #252525;
+            border: 1px solid #333;
+            border-radius: 6px;
+            padding: 15px;
+            margin-bottom: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
         .progress-container { background: #111; border-radius: 10px; height: 12px; width: 100%; overflow: hidden; margin: 5px 0; }
         .progress-bar { background: var(--success); height: 100%; transition: width 0.5s ease; }
         table { width: 100%; border-collapse: collapse; background: var(--surface); font-size: 0.9rem; margin-bottom: 30px; }
         th { text-align: left; border-bottom: 1px solid #444; padding: 10px; }
         td { padding: 10px; border-bottom: 1px solid #333; }
+        .bizerba-panel {
+            background: #181818;
+            border: 1px dashed #3a3a3a;
+            border-radius: 6px;
+            padding: 10px;
+            margin-bottom: 10px;
+        }
+
+        /* Верхний статус-бар в шапке */
+        .header-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 2px solid var(--surface);
+            padding-bottom: 10px;
+            margin-bottom: 15px;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+        .header-bar h1 { margin: 0; border: none; padding: 0; font-size: 1.6rem; }
+        .sys-pills { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+        .sys-pill {
+            background: var(--surface);
+            border: 1px solid #333;
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .sys-pill b { color: #fff; }
+        .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+        .dot.ok { background: var(--success); box-shadow: 0 0 6px var(--success); }
+        .dot.err { background: var(--danger); box-shadow: 0 0 6px var(--danger); }
+
+        /* Панель вкладок + Зона оперативных варнингов */
+        .top-nav-row {
+            display: flex;
+            align-items: stretch;
+            gap: 15px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+        }
+        .top-nav-row .tabs { margin-bottom: 0; align-items: center; }
+        .alerts-strip {
+            flex: 1;
+            min-height: 42px;
+            background: #181818;
+            border: 1px solid #2d2d2d;
+            border-radius: 6px;
+            padding: 6px 12px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .alert-badge {
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-size: 0.78rem;
+            font-weight: bold;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            cursor: pointer;
+            transition: transform 0.1s;
+        }
+        .alert-badge:hover { transform: translateY(-1px); }
+        .alert-badge.critical {
+            background: rgba(220, 53, 69, 0.18);
+            border: 1px solid var(--danger);
+            color: #ff6b7a;
+        }
+        .alert-badge.warning {
+            background: rgba(255, 193, 7, 0.14);
+            border: 1px solid var(--warning);
+            color: #ffd454;
+        }
+        .alert-badge.ok {
+            background: rgba(40, 167, 69, 0.12);
+            border: 1px solid rgba(40, 167, 69, 0.4);
+            color: var(--success);
+            cursor: default;
+        }
     </style>
 </head>
 <body>
-<h1>AstraPRINT v0.9_ValentineBuild <span style="color: var(--text-muted); font-size: 1rem;">| Диспетчер печати</span></h1>
-<div class="tabs">
-    <button class="tab-btn active" onclick="switchTab('monitoring')">Мониторинг парка</button>
-    <button class="tab-btn" onclick="switchTab('control')">Управление печатью</button>
-    <button class="tab-btn" onclick="switchTab('settings')">Настройки</button>
-    <button class="tab-btn" onclick="switchTab('templatesTab')">Шаблоны</button>
+<div class="header-bar">
+    <h1>
+        <span id="app-title">Загрузка...</span>
+        <span style="color: var(--text-muted); font-size: 0.9rem; font-weight: normal;" id="app-version-badge"></span>
+        <span style="color: var(--text-muted); font-size: 1rem;">| Диспетчер печати</span>
+    </h1>
+    <!-- ВЕРХНЕЕ ПОЛЕ: Глобальная сводка парка -->
+    <div class="sys-pills" id="top-system-bar">
+        <div class="sys-pill"><span class="dot ok" id="net-dot"></span> <span id="net-text">Связь ОК</span></div>
+        <div class="sys-pill">🚀 Активных задач: <b id="pill-tasks">0</b></div>
+        <div class="sys-pill">🖨️ Принтеры: <b id="pill-printers">-</b></div>
+        <div class="sys-pill">📷 Камеры: <b id="pill-scanners">-</b></div>
+        <div class="sys-pill" style="font-family: monospace; font-size: 0.9rem;"><b id="pill-clock">--:--:--</b></div>
+    </div>
+</div>
+
+<div class="top-nav-row">
+    <div class="tabs">
+        <button class="tab-btn active" onclick="switchTab('monitoring')">Мониторинг парка</button>
+        <button class="tab-btn" onclick="switchTab('settings')">Настройки</button>
+    </div>
+    <!-- НИЖНЕЕ ПОЛЕ: Оперативные варнинги и алерты -->
+    <div class="alerts-strip" id="operational-alerts">
+        <span style="color: var(--text-muted); font-size: 0.8rem;">Анализ состояния линий...</span>
+    </div>
 </div>
 
 <div id="monitoring" class="tab-content active">
@@ -96,10 +241,6 @@
         <h3>🚀 Текущие задания (в работе)</h3>
         <div id="tasks-list"><div style="color: var(--text-muted);">Загрузка...</div></div>
     </div>
-    <hr style="border: 1px solid #333; margin: 20px 0;">
-
-    <div class="columns-wrapper" id="printers-grid"></div>
-
     <hr style="border: 1px solid #333; margin: 30px 0;">
     <h3>Журнал событий</h3>
     <div id="event-log" style="background: var(--surface); padding: 15px; border-radius: 8px; height: 200px; overflow-y: auto; font-family: monospace; font-size: 0.9rem;"></div>
@@ -139,351 +280,297 @@
 </div>
 
 <div id="settings" class="tab-content">
-    <div style="display: flex; gap: 20px; flex-wrap: wrap;">
-        <div style="flex: 1; min-width: 300px; background: var(--surface); padding: 20px; border-radius: 8px;">
-            <h3>Принтер</h3>
-            <input type="number" id="p_id" readonly placeholder="ID (Авто)" style="background: #333; margin-bottom: 10px;">
-            <div class="field"><label>Имя:</label><input type="text" id="p_name"></div>
-            <div class="field"><label>IP:</label><input type="text" id="p_ip"></div>
-            <div class="field"><label>Порт:</label><input type="number" id="p_port" value="9100"></div>
-            <div class="field">
-                <label>Драйвер:</label>
-                <select id="p_driver">
-                    <option value="savema">Savema</option>
-                    <option value="videojet">Videojet</option>
-                    <option value="markem">Markem-Imaje (DCP)</option>
-                    <option value="valentine_nice">Carl Valentin (NiceLabel)</option>
-                    <option value="carlvalentine">Carl Valentin (CVPL Native)</option>
-                    <option value="tsc">TSC (TSPL)</option>
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 10px;">
+        <div>
+            <h2 style="margin: 0;">Конфигурация производственных линий</h2>
+            <div style="color: var(--text-muted); font-size: 0.85rem;">Управление линиями, маркираторами и камерами технического зрения</div>
+        </div>
+        <div style="display: flex; gap: 10px;">
+            <button class="btn" style="background: var(--primary);" onclick="openLineModal()">+ Новая линия</button>
+            <button class="btn" style="background: #333; border-color: #555;" onclick="openPrinterModal()">+ Добавить принтер</button>
+            <button class="btn" style="background: #333; border-color: #555;" onclick="openScannerModal()">+ Добавить сканер</button>
+        </div>
+    </div>
+
+    <div id="settings-lines-tree" style="display: flex; flex-direction: column; gap: 15px;">
+        <div style="color: var(--text-muted);">Загрузка конфигурации...</div>
+    </div>
+
+    <div id="settings-unassigned-box" style="margin-top: 25px; display: none;">
+        <h4 style="color: var(--warning); margin-bottom: 10px;">⚠️ Свободное оборудование (не привязано к линиям)</h4>
+        <div id="settings-unassigned-list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px;"></div>
+    </div>
+</div>
+
+<!-- ДИАЛОГ 1: ЛИНИЯ -->
+<dialog id="line_modal">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+        <h3 id="line_modal_title" style="margin:0;">Линия</h3>
+        <button class="btn" onclick="document.getElementById('line_modal').close()">✕</button>
+    </div>
+    <input type="hidden" id="l_id">
+    <div class="field"><label>Название линии:</label><input type="text" id="l_name" placeholder="например, Линия нарезки 1"></div>
+    <div class="field"><label>Описание / Участок:</label><input type="text" id="l_desc" placeholder="Цех фасовки"></div>
+    <div style="display: flex; gap: 10px; margin-top: 15px;">
+        <button class="btn" style="flex:1; background: var(--success);" onclick="saveLine()">СОХРАНИТЬ</button>
+        <button class="btn" style="flex:1;" onclick="document.getElementById('line_modal').close()">ОТМЕНА</button>
+    </div>
+</dialog>
+
+<!-- ДИАЛОГ 2: ПРИНТЕР -->
+<dialog id="printer_modal">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+        <h3 id="printer_modal_title" style="margin:0;">Принтер</h3>
+        <button class="btn" onclick="document.getElementById('printer_modal').close()">✕</button>
+    </div>
+    <input type="hidden" id="p_id">
+    <div class="field"><label>Привязка к линии:</label><select id="p_line_assign"></select></div>
+    <div class="field"><label>Роль на линии:</label>
+        <select id="p_role_assign">
+            <option value="PRIMARY">PRIMARY (Основной / Дорожка 1)</option>
+            <option value="SECONDARY">SECONDARY (Дублер / Дорожка 2)</option>
+            <option value="SINGLE">SINGLE (Одиночный)</option>
+        </select>
+    </div>
+    <div style="display:grid; grid-template-columns: 2fr 1fr; gap:10px;">
+        <div class="field"><label>Название:</label><input type="text" id="p_name" placeholder="Markem_1"></div>
+        <div class="field"><label>Драйвер:</label>
+            <select id="p_driver" onchange="toggleDriverExtraFields()">
+                <option value="savema">Savema</option>
+                <option value="videojet">Videojet</option>
+                <option value="markem">Markem-Imaje (DCP)</option>
+                <option value="markem_async">Markem-Imaje (Async)</option>
+                <option value="valentine_nice">Carl Valentin (NiceLabel)</option>
+                <option value="valentine_native">Carl Valentin (Native)</option>
+                <option value="bizerba">Bizerba (BCS)</option>
+                <option value="tsc">TSC / TSPL</option>
+                <option value="ext_server">Внешний Print Engine</option>
+            </select>
+        </div>
+    </div>
+    <div style="display:grid; grid-template-columns: 2fr 1fr; gap:10px;">
+        <div class="field"><label>IP-адрес / Хост:</label><input type="text" id="p_ip" placeholder="192.168.1.50"></div>
+        <div class="field"><label>Порт:</label><input type="number" id="p_port" value="9100"></div>
+    </div>
+
+    <div id="pumper_settings_block" style="background:#141414; padding:10px; border-radius:6px; border:1px solid #333; margin: 10px 0;">
+        <div style="font-weight:bold; font-size:0.8rem; color:var(--primary); margin-bottom:5px;">Подача и буфер</div>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:10px;">
+            <div class="field" style="margin:0;"><label>Режим:</label>
+                <select id="p_pumper_mode" onchange="togglePumperFields()">
+                    <option value="fast_single">Fast Single (По 1 шт под датчик)</option>
+                    <option value="ribbon_buffer">Ribbon Buffer (Петля на ленте)</option>
                 </select>
             </div>
-            <div class="field"><label><input type="checkbox" id="p_active" checked style="width:auto;"> Активен</label></div>
-            <button class="btn" style="background: var(--success); width: 100%;" onclick="addPrinter()">СОХРАНИТЬ</button>
-            <button class="btn" style="width: 100%; margin-top: 5px;" onclick="clearPrinterForm()">ОЧИСТИТЬ</button>
+            <div class="field" style="margin:0;"><label>Лимит буфера:</label><input type="number" id="p_buffer_limit" value="30"></div>
         </div>
-        <div style="flex: 1; min-width: 300px; display: flex; flex-direction: column; gap: 20px;">
-            <div style="background: var(--surface); padding: 20px; border-radius: 8px;">
-                <h3 id="line_form_title">Создать линию</h3>
-                <input type="hidden" id="l_id" value="">
-                <div class="field"><input type="text" id="l_name" placeholder="Имя"></div>
-                <div class="field"><input type="text" id="l_desc" placeholder="Описание"></div>
-                <button class="btn" id="l_submit_btn" style="background: var(--primary); width: 100%;" onclick="saveLine()">СОЗДАТЬ</button>
-                <button class="btn" id="l_clear_btn" style="width: 100%; margin-top: 5px; display: none;" onclick="clearLineForm()">ОТМЕНИТЬ РЕДАКТИРОВАНИЕ</button>
-            </div>
-            <div style="background: var(--surface); padding: 20px; border-radius: 8px;">
-                <h3 id="assign_form_title">Привязать к линии</h3>
-                <input type="hidden" id="assign_is_edit" value="0">
-                <div class="field"><select id="assign_line"></select></div>
-                <div class="field"><select id="assign_printer"></select></div>
-                <div class="field"><select id="assign_role"><option value="PRIMARY">Основной</option><option value="SECONDARY">Дублирующий</option></select></div>
-                <button class="btn" id="assign_submit_btn" style="background: var(--warning); color: black; width: 100%;" onclick="assignPrinter()">ПРИВЯЗАТЬ</button>
-                <button class="btn" id="assign_clear_btn" style="width: 100%; margin-top: 5px; display: none;" onclick="clearAssignForm()">ОТМЕНИТЬ РЕДАКТИРОВАНИЕ</button>
-            </div>
+        <div class="field" id="field_lead_loop" style="display:none; margin-top:8px;">
+            <label>Петля опережения (Lead Loop, шт):</label><input type="number" id="p_lead_loop" value="5">
         </div>
     </div>
-    <h4 style="margin-top:30px;">Привязки</h4>
-    <table><thead><tr><th>Линия</th><th>Принтер</th><th>Роль</th><th>Действие</th></tr></thead><tbody id="assignments-table"></tbody></table>
-    <h4>Линии</h4>
-    <table><thead><tr><th>ID</th><th>Имя</th><th>Описание</th><th>Действие</th></tr></thead><tbody id="lines-list-table"></tbody></table>
-    <h4>Принтеры</h4>
-    <table><thead><tr><th>ID</th><th>Имя</th><th>IP:Порт</th><th>Драйвер</th><th>Действие</th></tr></thead><tbody id="printers-list-table"></tbody></table>
-</div>
 
-<div id="templatesTab" class="tab-content">
-    <div style="display: flex; gap: 20px; flex-wrap: wrap;">
-        <div style="flex: 1; min-width: 280px; background: var(--surface); padding: 15px; border-radius: 8px; max-width: 320px; display: flex; flex-direction: column; gap: 15px;">
-            <h3>Библиотека макетов</h3>
-            <div class="field"><label>Принтер:</label><select id="template_printer_select"></select></div>
-            <button class="btn" style="background: var(--primary); width: 100%;" onclick="fetchPrinterTemplates()">ОПРОСИТЬ ПАМЯТЬ</button>
-            <hr style="border: 1px solid #333; margin: 5px 0;">
-            <ul id="templates_list" style="list-style: none; padding: 0;"></ul>
-
-            <hr style="border: 1px solid #333; margin: 5px 0;">
-            <h3>Свойства элемента</h3>
-            <div class="field"><label>Текст / Тег переменной:</label><input type="text" id="editor_item_text" oninput="updateSelectedElement()"></div>
-            <p style="color: var(--text-muted); font-size: 0.75rem;">* Для переменных используйте Go-синтаксис: <br><code style="color:var(--warning);">{{.DataMatrix}}</code> или <code style="color:var(--warning);">{{.BatchID}}</code></p>
-            <button class="btn" style="border-color: var(--danger); color: var(--danger); width: 100%;" onclick="deleteSelectedElement()">Удалить элемент</button>
+    <!-- Универсальный маппинг полей -->
+    <div id="field_mapping_block" style="background:#141414; padding:10px; border-radius:6px; border:1px solid #333; margin: 10px 0;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <span style="font-weight:bold; font-size:0.8rem; color:var(--primary);">Маппинг полей (1С → Макет принтера)</span>
+            <button type="button" class="btn" style="padding:2px 8px; font-size:0.75rem;" onclick="addMappingRow()">+ Поле</button>
         </div>
-
-        <div style="flex: 3; min-width: 500px; background: var(--surface); padding: 20px; border-radius: 8px; display: flex; flex-direction: column; align-items: center;">
-            <div style="display: flex; gap: 10px; width: 100%; margin-bottom: 15px; background: #161616; padding: 10px; border-radius: 6px; box-sizing: border-box; flex-wrap: wrap; align-items: center;">
-                <b style="color:var(--primary)">Конструктор:</b>
-                <input type="text" id="new_template_name" placeholder="label_name.tspl" style="width: 150px; padding: 5px;">
-                <button class="btn" onclick="addNewElement('TEXT')">+ Текст</button>
-                <button class="btn" onclick="addNewElement('DMATRIX')">+ DataMatrix</button>
-
-                <span style="border-left: 1px solid #333; height: 20px; margin: 0 5px;"></span>
-                <label style="font-size:0.85rem; color:var(--text-muted)">Ширина (мм): <input type="number" id="label_mm_w" value="50" style="width:50px; padding:3px;" onchange="resizeEditorLabel()"></label>
-                <label style="font-size:0.85rem; color:var(--text-muted)">Высота (мм): <input type="number" id="label_mm_h" value="40" style="width:50px; padding:3px;" onchange="resizeEditorLabel()"></label>
-
-                <button class="btn" style="background: var(--success); margin-left: auto;" onclick="saveTemplateFromEditor()">💾 СОХРАНИТЬ В БД</button>
-            </div>
-
-            <div style="background: #ffffff; padding: 10px; border-radius: 4px; box-shadow: 0 10px 30px rgba(0,0,0,0.6); position: relative; margin: 10px 0;">
-                <canvas id="labelCanvas" width="350" height="280" style="background: #fff; border: 1px dashed #adadad; cursor: default;"></canvas>
-            </div>
-            <p style="color: var(--text-muted); font-size: 0.8rem;">💡 Кликните на элемент для выбора. Перетаскивайте мышкой. Координаты пересчитаются автоматически.</p>
+        <div id="mapping_rows_container" style="display:flex; flex-direction:column; gap:6px;">
+            <!-- Сюда рендерятся строки -->
+        </div>
+        <div style="font-size:0.72rem; color:var(--text-muted); margin-top:6px;">
+            Пример: ключ <code>date01</code> → поле <code>BM[18]</code> (Valentin) или <code>date1</code> (Markem)
         </div>
     </div>
-</div>
+
+    <div id="bizerba_extra_settings" class="bizerba-panel" style="display:none;">
+        <div class="field"><label>BCS Device ID:</label><input type="text" id="p_bcs_device" placeholder="GLPMax"></div>
+        <div style="display:flex; gap:15px;">
+            <label><input type="checkbox" id="p_capture_weight" style="width:auto;"> Фиксация веса</label>
+            <label><input type="checkbox" id="p_bizerba_conveyor" style="width:auto;"> Конвейер</label>
+            <label><input type="checkbox" id="p_record_gxnet" style="width:auto;"> GXNET дампы</label>
+        </div>
+    </div>
+
+    <div class="field" style="margin-top:10px;"><label><input type="checkbox" id="p_active" checked style="width:auto;"> Активен в опросе</label></div>
+
+    <div style="display: flex; gap: 10px; margin-top: 15px;">
+        <button class="btn" style="flex:1; background: var(--success);" onclick="submitPrinterModal()">СОХРАНИТЬ</button>
+        <button class="btn" style="flex:1;" onclick="document.getElementById('printer_modal').close()">ОТМЕНА</button>
+    </div>
+</dialog>
+
+<!-- ДИАЛОГ 3: СКАНЕР -->
+<dialog id="scanner_modal">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px;">
+        <h3 id="scanner_modal_title" style="margin:0;">Сканер / Камера</h3>
+        <button class="btn" onclick="document.getElementById('scanner_modal').close()">✕</button>
+    </div>
+    <input type="hidden" id="s_id">
+    <div class="field"><label>Линия:</label><select id="s_line"></select></div>
+    <div style="display:grid; grid-template-columns: 2fr 1fr; gap:10px;">
+        <div class="field"><label>Название камеры:</label><input type="text" id="s_name" placeholder="Камера контроля 1"></div>
+        <div class="field"><label>Роль:</label>
+            <select id="s_role" onchange="toggleScannerTarget()">
+                <option value="INLINE_VERIFIER">Проверка печати</option>
+                <option value="AUDIT_CHECK">Контроль брака</option>
+                <option value="AGGREGATOR">Агрегация</option>
+            </select>
+        </div>
+    </div>
+    <div style="display:grid; grid-template-columns: 3fr 1fr; gap:10px;">
+        <div class="field"><label>IP-адрес / Хост:</label><input type="text" id="s_address" placeholder="192.168.1.186"></div>
+        <div class="field"><label>Порт:</label><input type="number" id="s_port" value="3000"></div>
+    </div>
+    <div class="field" id="s_target_field"><label>Целевой принтер (для привязки брака):</label><select id="s_target_device"></select></div>
+    <div class="field"><label><input type="checkbox" id="s_active" checked style="width:auto;"> Активен</label></div>
+    <div style="display: flex; gap: 10px; margin-top: 15px;">
+        <button class="btn" style="flex:1; background: var(--success);" onclick="submitScannerModal()">СОХРАНИТЬ</button>
+        <button class="btn" style="flex:1;" onclick="document.getElementById('scanner_modal').close()">ОТМЕНА</button>
+    </div>
+</dialog>
+
+<dialog id="stop_task_dialog" style="background: #1e1e1e; border: 1px solid var(--danger); border-radius: 8px; padding: 20px; color: var(--text);">
+    <h3 style="margin-top:0; color: var(--danger);">Подтверждение остановки</h3>
+    <p id="stop_task_dialog_text">Введите PIN-код для остановки задачи:</p>
+    <div class="field">
+        <input type="password" id="stop_task_pin_input" placeholder="ПИН-код" style="font-size: 1.2rem; text-align: center; letter-spacing: 4px;">
+    </div>
+    <div style="display: flex; gap: 10px; margin-top: 15px;">
+        <button class="btn" style="flex: 1; background: var(--danger);" onclick="confirmTaskStop()">ОСТАНОВИТЬ</button>
+        <button class="btn" style="flex: 1;" onclick="closeStopTaskDialog()">ОТМЕНА</button>
+    </div>
+</dialog>
+
+<dialog id="scanner_history_dialog">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:15px;">
+        <h3 id="scanner_history_title" style="margin:0;">История чтений</h3>
+        <button class="btn" onclick="closeScannerHistory()">ЗАКРЫТЬ</button>
+    </div>
+    <div id="scanner_history_content" style="margin-top:15px;"></div>
+</dialog>
 
 <script>
     window.printersMap = {};
     window.linesMap = {};
+    window.scannersMap = {};
     window.assignmentsList = [];
+
+    let pendingStopTaskId = null;
+
+    window.stopTask = function(taskId, lineId) {
+        pendingStopTaskId = taskId;
+        const dialog = document.getElementById('stop_task_dialog');
+        document.getElementById('stop_task_dialog_text').innerText = `Введите PIN для остановки задачи #${taskId}:`;
+        document.getElementById('stop_task_pin_input').value = '';
+        dialog.showModal();
+        document.getElementById('stop_task_pin_input').focus();
+    };
+
+    window.closeStopTaskDialog = function() {
+        pendingStopTaskId = null;
+        document.getElementById('stop_task_dialog').close();
+    };
+
+    window.confirmTaskStop = async function() {
+        const STOP_PIN = "144774";
+        const enteredPin = document.getElementById('stop_task_pin_input').value.trim();
+
+        if (enteredPin !== STOP_PIN) {
+            alert("Неверный PIN-код!");
+            return;
+        }
+
+        const taskId = pendingStopTaskId;
+        closeStopTaskDialog();
+
+        try {
+            const res = await fetch(`/api/task/stop?task_id=${taskId}`);
+            if (res.ok) {
+                fetchActiveTasks();
+            } else {
+                alert('Ошибка сервера:\n' + await res.text());
+            }
+        } catch (e) {
+            alert('Ошибка связи: ' + e.message);
+        }
+    };
+
+    function esc(str) {
+        if (!str) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function parsePrinterSettings(rawSettings) {
+        if (!rawSettings) return {};
+        if (typeof rawSettings === 'string') {
+            try {
+                return JSON.parse(rawSettings) || {};
+            } catch (e) {
+                return {};
+            }
+        }
+        return typeof rawSettings === 'object' ? { ...rawSettings } : {};
+    }
 
     function switchTab(tabId) {
         document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
         document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
         document.getElementById(tabId).classList.add('active');
         if (tabId === 'settings') loadSettingsData();
-        if (tabId === 'control') updateControlTargets();
-        if (tabId === 'templatesTab') updateTemplateTargets();
+        if (tabId === 'control' && typeof updateControlTargets === 'function') updateControlTargets();
     }
 
-    // Состояние активного редактируемого макета
-    window.editorElements = [];
-    window.selectedElementIndex = null;
-    window.isDragging = false;
-    window.dragOffsetX = 0;
-    window.dragOffsetY = 0;
-
-    // Инициализация интерактивных событий мыши для Canvas при загрузке страницы
-    document.addEventListener("DOMContentLoaded", () => {
-        const canvas = document.getElementById('labelCanvas');
-        if (!canvas) return;
-
-        canvas.addEventListener('mousedown', (e) => {
-            const rect = canvas.getBoundingClientRect();
-            const mouseX = e.clientX - rect.left;
-            const mouseY = e.clientY - rect.top;
-
-            window.selectedElementIndex = null;
-            window.isDragging = false;
-
-            // Бежим с конца массива, чтобы выбирать элементы, которые лежат выше (Z-Index)
-            for (let i = window.editorElements.length - 1; i >= 0; i--) {
-                const el = window.editorElements[i];
-
-                // Проверка попадания в габариты элемента
-                if (mouseX >= el.x && mouseX <= el.x + el.w && mouseY >= el.y && mouseY <= el.y + el.h) {
-                    window.selectedElementIndex = i;
-                    window.isDragging = true;
-                    window.dragOffsetX = mouseX - el.x;
-                    window.dragOffsetY = mouseY - el.y;
-
-                    // Заполняем поле редактора текущим текстом
-                    document.getElementById('editor_item_text').value = el.text;
-                    break;
-                }
-            }
-
-            if (window.selectedElementIndex === null) {
-                document.getElementById('editor_item_text').value = '';
-            }
-
-            drawEditorWorkspace();
-        });
-
-        canvas.addEventListener('mousemove', (e) => {
-            if (!window.isDragging || window.selectedElementIndex === null) return;
-
-            const rect = canvas.getBoundingClientRect();
-            const mouseX = e.clientX - rect.left;
-            const mouseY = e.clientY - rect.top;
-
-            const el = window.editorElements[window.selectedElementIndex];
-            el.x = Math.round(mouseX - window.dragOffsetX);
-            el.y = Math.round(mouseY - window.dragOffsetY);
-
-            // Защита от вылета за границы этикетки
-            if (el.x < 0) el.x = 0;
-            if (el.y < 0) el.y = 0;
-
-            drawEditorWorkspace();
-        });
-
-        canvas.addEventListener('mouseup', () => { window.isDragging = false; });
-        canvas.addEventListener('mouseleave', () => { window.isDragging = false; });
-
-        // Создаем пустой дефолтный шаблон при первом входе
-        resizeEditorLabel();
-    });
-
-    // Добавление нового элемента на холст
-    function addNewElement(type) {
-        const el = {
-            type: type,
-            x: 40,
-            y: 40,
-            w: type === 'DMATRIX' ? 80 : 120,
-            h: type === 'DMATRIX' ? 80 : 20,
-            text: type === 'DMATRIX' ? '{{.DataMatrix}}' : 'Новый Текст'
-        };
-        window.editorElements.push(el);
-        window.selectedElementIndex = window.editorElements.length - 1;
-        document.getElementById('editor_item_text').value = el.text;
-        drawEditorWorkspace();
-    }
-
-    // Удаление выбранного элемента
-    function deleteSelectedElement() {
-        if (window.selectedElementIndex === null) return;
-        window.editorElements.splice(window.selectedElementIndex, 1);
-        window.selectedElementIndex = null;
-        document.getElementById('editor_item_text').value = '';
-        drawEditorWorkspace();
-    }
-
-    // Обновление параметров элемента при редактировании текста в инпуте
-    function updateSelectedElement() {
-        if (window.selectedElementIndex === null) return;
-        const el = window.editorElements[window.selectedElementIndex];
-        el.text = document.getElementById('editor_item_text').value;
-        drawEditorWorkspace();
-    }
-
-    // Изменение физических габаритов этикетки
-    function resizeEditorLabel() {
-        const mmW = parseFloat(document.getElementById('label_mm_w').value) || 50;
-        const mmH = parseFloat(document.getElementById('label_mm_h').value) || 40;
-
-        const canvas = document.getElementById('labelCanvas');
-        canvas.width = mmW * 7; // Коэффициент масштабирования для экрана
-        canvas.height = mmH * 7;
-
-        drawEditorWorkspace();
-    }
-
-    // Отрисовка рабочей области конструктора
-    function drawEditorWorkspace() {
-        const canvas = document.getElementById('labelCanvas');
-        const ctx = canvas.getContext('2d');
-
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        window.editorElements.forEach((el, idx) => {
-            ctx.fillStyle = '#000000';
-            ctx.strokeStyle = '#000000';
-
-            if (el.type === 'TEXT') {
-                ctx.font = 'bold 16px monospace';
-                const metrics = ctx.measureText(el.text);
-                el.w = metrics.width;
-                el.h = 16;
-
-                ctx.fillText(el.text, el.x, el.y + 14);
-            }
-            else if (el.type === 'DMATRIX') {
-                ctx.fillRect(el.x, el.y, el.w, el.h);
-                ctx.fillStyle = '#FFFFFF';
-                // Отрисовка внутренней псевдосетки для имитации маркировки ЧЗ
-                for (let i = 4; i < el.w; i += 10) {
-                    for (let j = 4; j < el.h; j += 10) {
-                        if ((i+j) % 3 === 0) ctx.fillRect(el.x + i, el.y + j, 5, 5);
-                    }
-                }
-                ctx.fillStyle = '#888888';
-                ctx.font = '10px sans-serif';
-                ctx.fillText("DataMatrix", el.x, el.y - 4);
-            }
-
-            // Отрисовка рамки выделения вокруг активного элемента
-            if (idx === window.selectedElementIndex) {
-                ctx.strokeStyle = '#007bff';
-                ctx.lineWidth = 2;
-                ctx.strokeRect(el.x - 4, el.y - 4, el.w + 8, el.h + 8);
-            }
-        });
-    }
-
-    // Генератор кода TSPL на основе элементов конструктора и отправка в API РовноМарк
-    async function saveTemplateFromEditor() {
-        const name = document.getElementById('new_template_name').value.trim();
-        if (!name) return alert('Укажите имя файла шаблона! (например, asahi_label.tspl)');
-
-        const mmW = document.getElementById('label_mm_w').value;
-        const mmH = document.getElementById('label_mm_h').value;
-
-        // Начинаем сборку сырого кода для промышленного контроллера TSC
-        let tspl = [];
-        tspl.push(`SIZE ${mmW} mm, ${mmH} mm`);
-        tspl.push(`GAP 3 mm, 0 mm`);
-        tspl.push(`DIRECTION 1`);
-        tspl.push(`CLS`);
-
-        window.editorElements.forEach(el => {
-            if (el.type === 'TEXT') {
-                // Синтаксис TSPL: TEXT x,y,"font",rotation,x-multi,y-multi,"content"
-                tspl.push(`TEXT ${el.x},${el.y},"3",0,1,1,"${el.text}"`);
-            } else if (el.type === 'DMATRIX') {
-                // Синтаксис TSPL: DMATRIX x,y,width,height,"content"
-                tspl.push(`DMATRIX ${el.x},${el.y},${el.w},${el.h},"${el.text}"`);
-            }
-        });
-
-        tspl.push(`PRINT 1,1`);
-        const finalBody = tspl.join('\n');
-
+    async function fetchSystemInfo() {
         try {
-            const res = await fetch('/api/template/save', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: name, body: finalBody })
-            });
+            const res = await fetch('/api/system/info');
+            if (!res.ok) return;
+            const data = await res.json();
 
-            if (res.ok) {
-                alert(`Шаблон "${name}" успешно скомпилирован в TSPL и сохранен в БД!`);
-                if(typeof fetchPrinterTemplates === 'function') fetchPrinterTemplates();
-            } else {
-                alert('Ошибка сохранения:\n' + await res.text());
-            }
-        } catch(e) {
-            alert('Сбой связи с сервером: ' + e.message);
+            const brandName = data.brand?.name || 'RovnoMark';
+            const buildVer = data.build?.version || 'dev';
+            const gitCommit = data.build?.git_commit ? ` (${data.build.git_commit.slice(0, 7)})` : '';
+
+            document.title = `${brandName} v${buildVer} | Диспетчер`;
+            const titleEl = document.getElementById('app-title');
+            const verBadgeEl = document.getElementById('app-version-badge');
+
+            if (titleEl) titleEl.innerText = brandName;
+            if (verBadgeEl) verBadgeEl.innerText = `v${buildVer}${gitCommit}`;
+        } catch (e) {
+            console.warn('Не удалось загрузить версию системы:', e);
+            document.getElementById('app-title').innerText = 'RovnoMark';
         }
     }
 
-    // Модифицируем старый метод выбора шаблона для интеграции обратной загрузки в конструктор
-    async function selectAndPreviewTemplate(templateName) {
-        document.getElementById('new_template_name').value = templateName;
-
-        try {
-            const resRaw = await fetch(`/api/template/raw?template=${encodeURIComponent(templateName)}`);
-            if (resRaw.ok) {
-                const data = await resRaw.json();
-
-                // Обратный парсинг TSPL-кода из БД в массив элементов конструктора window.editorElements
-                window.editorElements = [];
-                const lines = data.body.split('\n');
-
-                lines.forEach(line => {
-                    const clean = line.trim();
-                    const upper = clean.toUpperCase();
-
-                    if (upper.startsWith('SIZE')) {
-                        const m = clean.match(/SIZE\s+(\d+)\s*mm\s*,\s*(\d+)/i);
-                        if(m) {
-                            document.getElementById('label_mm_w').value = m[1];
-                            document.getElementById('label_mm_h').value = m[2];
-                        }
-                    }
-                    if (upper.startsWith('TEXT')) {
-                        const m = clean.match(/TEXT\s+(\d+)\s*,\s*(\d+)\s*,\s*"[^"]+"\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*"([^"]+)"/i);
-                        if(m) window.editorElements.push({type:'TEXT', x:parseInt(m[1]), y:parseInt(m[2]), w:50, h:16, text:m[3]});
-                    }
-                    if (upper.startsWith('DMATRIX')) {
-                        const m = clean.match(/DMATRIX\s+(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*"([^"]+)"/i);
-                        if(m) window.editorElements.push({type:'DMATRIX', x:parseInt(m[1]), y:parseInt(m[2]), w:parseInt(m[3]), h:parseInt(m[4]), text:m[5]});
-                    }
-                });
-
-                resizeEditorLabel();
-            }
-        } catch(e) { console.error(e); }
-
-        loadTemplateFields(templateName);
+    function togglePumperFields() {
+        const mode = document.getElementById('p_pumper_mode').value;
+        const leadLoopField = document.getElementById('field_lead_loop');
+        if (mode === 'ribbon_buffer') {
+            leadLoopField.style.display = 'block';
+        } else {
+            leadLoopField.style.display = 'none';
+        }
     }
+
+    function toggleDriverExtraFields() {
+        const driver = document.getElementById('p_driver').value;
+        const bizerbaBlock = document.getElementById('bizerba_extra_settings');
+        if (driver === 'bizerba') {
+            bizerbaBlock.style.display = 'block';
+        } else {
+            bizerbaBlock.style.display = 'none';
+        }
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+        fetchSystemInfo();
+    });
 
     async function fetchPrintersStatus() {
         try {
@@ -498,13 +585,52 @@
         }
     }
 
+    function formatTaskTime(value) {
+        if (!value || value.startsWith('0001-')) return '-';
+        const safe = typeof value === 'string' ? value.replace(' ', 'T') : value;
+        const date = new Date(safe);
+        if (Number.isNaN(date.getTime())) return value;
+
+        return date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+
+    function formatScannerTime(value) {
+        if (!value || value.startsWith('0001-')) return '-';
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString('ru-RU');
+    }
+
+    function scannerRoleLabel(role) {
+        return {
+            INLINE_VERIFIER: 'Проверка печати',
+            AUDIT_CHECK: 'Контрольная проверка',
+            AGGREGATOR: 'Агрегация'
+        }[role] || role || '-';
+    }
+
+    // 1. Живые часы запускаем ОДИН раз глобально
+    setInterval(() => {
+        const el = document.getElementById('pill-clock');
+        if (el) el.innerText = new Date().toLocaleTimeString('ru-RU');
+    }, 1000);
+
+    // 2. Глобальная функция фокуса на карточку по клику на алерт
+    window.focusTaskCard = function(taskId) {
+        const card = document.querySelector(`.task-card[data-task-id="${taskId}"]`);
+        if (card) {
+            card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            card.style.outline = '2px solid var(--warning)';
+            setTimeout(() => card.style.outline = 'none', 2000);
+        }
+    };
+
+    // 3. Опрос активных задач
     async function fetchActiveTasks() {
         const container = document.getElementById('tasks-list');
         try {
             const res = await fetch('/api/task/active');
             if (!res.ok) throw new Error(`Ошибка сервера: ${res.status}`);
             let responseData = await res.json();
-            // Если пришел объект со свойством tasks, берем его, иначе проверяем, массив ли это, иначе делаем пустой массив
             let tasks = [];
             if (responseData && responseData.tasks) {
                 tasks = responseData.tasks;
@@ -512,633 +638,783 @@
                 tasks = responseData;
             }
 
+            // Индикатор живой связи с сервером
+            const netDot = document.getElementById('net-dot');
+            const netText = document.getElementById('net-text');
+            if (netDot && netText) {
+                netDot.className = 'dot ok';
+                netText.innerText = 'Связь ОК';
+            }
+
             if (!tasks || tasks.length === 0) {
+                updateTopBars([]);
                 container.innerHTML = '<div style="color: var(--text-muted); padding: 10px;">Активных заданий нет</div>';
                 return;
             }
 
+            updateTopBars(tasks);
+
             container.innerHTML = tasks.map(t => {
-                const printed = t.stats?.printed || 0;
+                const line = window.linesMap[t.line_id] || {};
+                const printers = (line.printers || []).filter(p => p.is_active !== false);
+                const scanners = (line.scanners || []).filter(s => s.is_active !== false);
+
+                const rawTime = t.created_at || t.started_at || t.start_time;
+                let startTime = '-';
+                if (rawTime && !rawTime.startsWith('0001-')) {
+                    const safe = typeof rawTime === 'string' ? rawTime.replace(' ', 'T') : rawTime;
+                    const d = new Date(safe);
+                    if (!Number.isNaN(d.getTime())) {
+                        const day = String(d.getDate()).padStart(2, '0');
+                        const month = String(d.getMonth() + 1).padStart(2, '0');
+                        const time = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+                        startTime = `${day}.${month} ${time}`;
+                    }
+                }
+
+                const rawPrintedTime = t.last_printed_at
+                    || (printers.length > 0 && (printers[0].last_printed_at || printers[0].printed_at));
+                const lastPrintedTime = formatTaskTime(rawPrintedTime);
+
+                const rawScannedTime = scanners.length > 0 && scanners[0].last_read_at;
+                const lastScannedTime = formatScannerTime(rawScannedTime);
+
                 const total = t.stats?.total || 1;
-                const progress = Math.min(Math.round((printed / total) * 100), 100);
-                const barColor = t.status === 'error' ? 'var(--danger)' : 'var(--success)';
+                const printed = t.stats?.printed || 0;
+                const totalScanned = Number(t.stats?.scanned ?? 0);
+
+                const printPct = Math.min(Math.round((printed / total) * 100), 100);
+                const scanPct = Math.min(Math.round((totalScanned / total) * 100), 100);
+
+                let ratioText = '—';
+                let ratioColor = 'var(--text-muted)';
+                const diff = printed - totalScanned;
+
+                if (printed > 0) {
+                    const ratioVal = ((totalScanned / printed) * 100).toFixed(1);
+                    ratioText = `${ratioVal}%`;
+                    const rNum = parseFloat(ratioVal);
+
+                    if (rNum >= 98.0 && rNum <= 100.0) ratioColor = 'var(--success)';
+                    else if (rNum >= 90.0 && rNum < 98.0) ratioColor = 'var(--warning)';
+                    else if (rNum > 100.0) ratioColor = '#38bdf8';
+                    else ratioColor = 'var(--danger)';
+                }
+
+                let printersHtml = '<div style="color: #666; font-size:0.75rem;">Принтеры не привязаны</div>';
+                if (printers.length > 0) {
+                    printersHtml = printers.map((printer, idx) => {
+                        const isOnline = !(printer.status || '').includes('ОФФЛАЙН');
+                        const badgeColor = isOnline ? 'var(--success)' : 'var(--danger)';
+                        const webLink = printer.ip ? `http://${printer.ip}` : '#';
+
+                        const lastPrinted = printer.last_printed_code
+                            || printer.cur_code
+                            || (idx === 0 ? (t.last_printed_code || t.last_code) : null)
+                            || '-';
+
+                        return `
+                        <div style="${idx > 0 ? 'margin-top: 8px; padding-top: 8px; border-top: 1px dashed #2d2d2d;' : ''}">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
+                                <b style="font-size:0.85rem; color:#fff;">🖨️ ${printer.name}</b>
+                                <div style="display:flex; align-items:center; gap:6px;">
+                                    <span style="font-size:0.7rem; color:${badgeColor}; font-weight:bold;">${printer.status || 'OK'}</span>
+                                    ${printer.ip ? `<a href="${webLink}" target="_blank" class="btn" style="padding:1px 6px; font-size:0.7rem; text-decoration:none; background:#222; border-color:#444;">ВЕБ-ИНТЕРФЕЙС</a>` : ''}
+                                </div>
+                            </div>
+                            <div style="font-size:0.75rem; color:#aaa;">Сеть: <b>${printer.ip}:${printer.port}</b> (${printer.driver_type || '-'})</div>
+                            <div style="font-size:0.75rem; color:#aaa;">Риббон: <b>${printer.ribbon || '-'}</b> | В очереди: <b>${printer.queue || 0}</b> | Всего: <b>${printer.cur_count || 0}</b></div>
+                            <div style="margin-top:3px;">
+                                <div style="font-family:monospace; font-size:0.72rem; color:#8fd14f; background:#111; padding:2px 5px; border-radius:3px; overflow-wrap:anywhere; border:1px solid #222;" title="Последний напечатанный код">
+                                    ${esc(lastPrinted)}
+                                </div>
+                            </div>
+                        </div>`;
+                    }).join('');
+                }
+
+                let scannersHtml = '<div style="color: #666; font-size:0.75rem;">Сканеры не привязаны</div>';
+                if (scanners.length > 0) {
+                    scannersHtml = scanners.map((scanner, idx) => {
+                        const scOnline = !!scanner.online;
+                        const scannerNameEscaped = String(scanner.name || '').replace(/'/g, "\\'");
+                        const lastScanned = scanner.last_code || (idx === 0 ? t.last_scanned_code : null) || '-';
+
+                        const taskScans = scanner.good_scans_task !== undefined
+                            ? scanner.good_scans_task
+                            : Number(t.stats?.scanned ?? 0);
+
+                        const lifetimeScans = scanner.good_scans || 0;
+
+                        return `
+                        <div style="${idx > 0 ? 'margin-top: 8px; padding-top: 8px; border-top: 1px dashed #2d2d2d;' : ''}">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
+                                <b style="font-size:0.85rem; color:#fff;">📷 ${scanner.name}</b>
+                                <div style="display:flex; align-items:center; gap:6px;">
+                                    <span style="font-size:0.7rem; color:${scOnline ? '#a78bfa' : 'var(--danger)'}; font-weight:bold;">
+                                        ${scOnline ? 'ONLINE' : 'OFFLINE'}
+                                    </span>
+                                    <button class="btn" style="padding:1px 6px; font-size:0.7rem; background:#222; border-color:#444;" onclick="showScannerReads(${scanner.id}, '${scannerNameEscaped}')">
+                                        ИСТОРИЯ
+                                    </button>
+                                </div>
+                            </div>
+                            <div style="font-size:0.75rem; color:#aaa;">Хост: <b>${scanner.address}:${scanner.port || '-'}</b> (${scannerRoleLabel(scanner.role)})</div>
+                            <div style="font-size:0.75rem; color:#aaa;">
+                                В партии: <b style="color:var(--success);">${taskScans}</b>
+                                <span style="color:#555;">|</span>
+                                Всего: <b style="color:#888;" title="Сквозной счетчик драйвера">${lifetimeScans}</b>
+                                <span style="color:#555;">|</span>
+                                Время: <b>${formatScannerTime(scanner.last_read_at)}</b>
+                            </div>
+                            <div style="margin-top:3px;">
+                                <div style="font-family:monospace; font-size:0.72rem; color:#c4b5fd; background:#111; padding:2px 5px; border-radius:3px; overflow-wrap:anywhere; border:1px solid #222;" title="Последний считанный код">
+                                    ${esc(lastScanned)}
+                                </div>
+                            </div>
+                        </div>`;
+                    }).join('');
+                }
 
                 return `
                 <div class="task-card" data-task-id="${t.task_id}">
-                    <div style="display: flex; justify-content: space-between; align-items: start;">
+                    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                        <div style="line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                            <b style="font-size:1.05rem; color: var(--primary);">#${t.task_id}</b>
+                            <span style="color:#fff; font-weight:bold; margin-left:6px;">${t.line_name}</span>
+                            <span style="color:#555; margin: 0 4px;">|</span>
+                            <span style="font-size:0.75rem; color:var(--text-muted);">
+                                Шаблон: <b style="color:var(--warning);">${t.template_name || '-'}</b>
+                            </span>
+                        </div>
+                        <button class="btn" style="border-color: var(--danger); color: var(--danger); padding:3px 8px; font-size:0.75rem; font-weight:bold; white-space:nowrap;" onclick="stopTask(${t.task_id}, ${t.line_id})">
+                            СТОП
+                        </button>
+                    </div>
+
+                    <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background:#141414; padding: 6px 4px; border-radius: 5px; border: 1px solid #282828; font-family: monospace; font-size: 0.72rem; text-align: center;">
                         <div>
-                            <b style="color: var(--primary);">#${t.task_id}</b>
-                            <span style="margin-left: 10px;">Линия: <b>${t.line_name}</b></span>
+                            <span style="color:#777; display:block; font-size:0.65rem;">Старт задания</span>
+                            <b style="color:#e0e0e0;">🕒 ${startTime}</b>
                         </div>
-                        <span class="status-badge" style="font-size: 0.7rem;">${t.template_name}</span>
-                    </div>
-
-                    <div style="margin: 10px 0;">
-                        <div style="display: flex; justify-content: space-between; font-size: 0.85rem; margin-bottom: 5px;">
-                            <span>Прогресс: ${printed} / ${total}</span>
-                            <span>${progress}%</span>
+                        <div style="border-left: 1px solid #282828; border-right: 1px solid #282828;">
+                            <span style="color:#777; display:block; font-size:0.65rem;">Посл. печать</span>
+                            <b style="color:${lastPrintedTime !== '-' ? 'var(--success)' : '#666'};">🖨️ ${lastPrintedTime}</b>
                         </div>
-                        <div class="progress-container">
-                            <div class="progress-bar" style="width: ${progress}%; background: ${barColor};"></div>
+                        <div>
+                            <span style="color:#777; display:block; font-size:0.65rem;">Посл. скан</span>
+                            <b style="color:${lastScannedTime !== '-' ? '#a78bfa' : '#666'};">📷 ${lastScannedTime}</b>
                         </div>
                     </div>
 
-                    <button class="btn" style="border-color: var(--danger); color: var(--danger);"
-                            onclick="stopTask(${t.task_id}, ${t.line_id})">
-                        ОСТАНОВИТЬ
-                    </button>
+                    <div style="background:#111; padding:8px; border-radius:6px; display:flex; flex-direction:column; gap:6px;">
+                        <div>
+                            <div style="display:flex; justify-content:space-between; font-size:0.78rem; margin-bottom:3px; font-family:monospace;">
+                                <span style="color:#aaa;">Печать: <b style="color:var(--success);">${printed} / ${total}</b></span>
+                                <b style="color:var(--success);">${printPct}%</b>
+                            </div>
+                            <div class="progress-container" style="height:6px; margin:0; background:#222; border-radius:3px;">
+                                <div class="progress-bar" style="width: ${printPct}%; background: var(--success); border-radius:3px;"></div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div style="display:flex; justify-content:space-between; font-size:0.78rem; margin-bottom:3px; font-family:monospace;">
+                                <span style="color:#aaa;">Сканы: <b style="color:#a78bfa;">${totalScanned} шт</b></span>
+                                <b style="color:#a78bfa;">${scanPct}%</b>
+                            </div>
+                            <div class="progress-container" style="height:6px; margin:0; background:#222; border-radius:3px;">
+                                <div class="progress-bar" style="width: ${scanPct}%; background: #8b5cf6; border-radius:3px;"></div>
+                            </div>
+                        </div>
+
+                        <div style="margin-top:2px; background: rgba(255,255,255,0.03); padding: 5px 8px; border-radius: 4px; border: 1px solid #262626; display:flex; justify-content:space-between; align-items:center; font-family:monospace;">
+                            <span style="color:#aaa; font-size:0.72rem;">Считываемость:</span>
+                            <span style="color:${ratioColor}; font-weight:bold; font-size:0.85rem;">
+                                ${ratioText}
+                                ${printed > 0 ? `<small style="font-size:0.72rem; color:${diff > 0 ? 'var(--danger)' : '#888'};"> (${diff >= 0 ? '-' + diff : '+' + Math.abs(diff)})</small>` : ''}
+                            </span>
+                        </div>
+                    </div>
+
+                    <div style="background: #181818; padding: 8px; border-radius: 6px; border: 1px solid #2d2d2d; display: flex; flex-direction: column; gap: 8px;">
+                        <div>
+                            <div style="font-size:0.68rem; color:#666; text-transform:uppercase; font-weight:bold; letter-spacing:0.05em; margin-bottom:4px;">Принтеры (${printers.length})</div>
+                            ${printersHtml}
+                        </div>
+                        <div style="border-top: 1px solid #282828; padding-top: 6px;">
+                            <div style="font-size:0.68rem; color:#666; text-transform:uppercase; font-weight:bold; letter-spacing:0.05em; margin-bottom:4px;">Сканеры (${scanners.length})</div>
+                            ${scannersHtml}
+                        </div>
+                    </div>
                 </div>`;
             }).join('');
         } catch (err) {
+            const netDot = document.getElementById('net-dot');
+            const netText = document.getElementById('net-text');
+            if (netDot && netText) {
+                netDot.className = 'dot err';
+                netText.innerText = 'Сбой связи';
+            }
             container.innerHTML = `<div style="color: var(--danger); padding: 10px;">⚠️ Ошибка связи: ${err.message}</div>`;
         }
     }
 
-    async function stopTask(task_id, lineId) {
-        if(!confirm('Остановить выполнение задачи?')) return;
-        try {
-            const res = await fetch(`/api/task/stop?task_id=${task_id}`);
-            if (res.ok) fetchActiveTasks();
-            else alert('Ошибка при остановке задачи:\n' + await res.text());
-        } catch (e) {
-            alert('Ошибка связи: ' + e.message);
+    function updateTopBars(tasks = []) {
+        const pillTasks = document.getElementById('pill-tasks');
+        if (pillTasks) pillTasks.innerText = tasks.length;
+
+        let totalPrinters = 0, okPrinters = 0;
+        let totalScanners = 0, okScanners = 0;
+
+        Object.values(window.linesMap).forEach(l => {
+            (l.printers || []).filter(p => p.is_active !== false).forEach(p => {
+                totalPrinters++;
+                if (!(p.status || '').includes('ОФФЛАЙН') && !(p.status || '').includes('ОШИБКА')) okPrinters++;
+            });
+            (l.scanners || []).filter(s => s.is_active !== false).forEach(s => {
+                totalScanners++;
+                if (s.online) okScanners++;
+            });
+        });
+
+        const pEl = document.getElementById('pill-printers');
+        if (pEl) {
+            pEl.innerText = `${okPrinters} / ${totalPrinters}`;
+            pEl.style.color = okPrinters < totalPrinters ? 'var(--danger)' : 'var(--success)';
         }
-    }
 
-    function createPrinterCard(p) {
-        const status = p.status || 'НЕИЗВЕСТНО';
-        const cls = status.includes('ОФФЛАЙН') ? 'offline' : 'online';
+        const sEl = document.getElementById('pill-scanners');
+        if (sEl) {
+            sEl.innerText = `${okScanners} / ${totalScanners}`;
+            sEl.style.color = okScanners < totalScanners ? 'var(--danger)' : '#a78bfa';
+        }
 
-        // Добавляем проверку IP для формирования ссылки
-        const webLink = p.ip ? `http://${p.ip}` : '#';
+        const strip = document.getElementById('operational-alerts');
+        if (!strip) return;
 
-        return `
-        <div class="card ${cls}">
-            <div class="card-header">
-                <h3 class="card-title">${p.name}</h3>
-                <span class="status-badge">${status}</span>
+        if (tasks.length === 0) {
+            strip.innerHTML = `<span style="color: var(--text-muted); font-size: 0.8rem;">Нет активных заданий</span>`;
+            return;
+        }
+
+        const alerts = [];
+
+        tasks.forEach(t => {
+            const line = window.linesMap[t.line_id] || {};
+            const printers = (line.printers || []).filter(p => p.is_active !== false);
+            const scanners = (line.scanners || []).filter(s => s.is_active !== false);
+
+            const total = t.stats?.total || 1;
+            const printed = t.stats?.printed || 0;
+            const scanned = Number(t.stats?.scanned ?? 0);
+
+            if (printed >= 30) {
+                const readRate = (scanned / printed) * 100;
+                const diff = printed - scanned;
+                if (readRate < 85.0) {
+                    alerts.push({
+                        level: 'critical',
+                        taskId: t.task_id,
+                        text: `🔴 [${t.line_name}] Считываемость: ${readRate.toFixed(1)}% (-${diff} шт)`
+                    });
+                } else if (readRate < 95.0) {
+                    alerts.push({
+                        level: 'warning',
+                        taskId: t.task_id,
+                        text: `🟡 [${t.line_name}] Считываемость < 95%: ${readRate.toFixed(1)}% (-${diff} шт)`
+                    });
+                }
+            }
+
+            printers.forEach(p => {
+                const st = (p.status || '').toUpperCase();
+                if (st.includes('ОФФЛАЙН') || st.includes('ОШИБКА')) {
+                    alerts.push({
+                        level: 'critical',
+                        taskId: t.task_id,
+                        text: `🔴 [${t.line_name}] Принтер ${p.name}: ${p.status}`
+                    });
+                }
+
+                if (p.ribbon && p.ribbon !== 'N/A' && p.ribbon !== '-') {
+                    const ribVal = parseInt(String(p.ribbon).replace(/[^0-9]/g, ''), 10);
+                    if (!Number.isNaN(ribVal) && ribVal <= 15) {
+                        alerts.push({
+                            level: ribVal <= 5 ? 'critical' : 'warning',
+                            taskId: t.task_id,
+                            text: `${ribVal <= 5 ? '🔴' : '🟡'} [${p.name}] Мало риббона: ${p.ribbon}`
+                        });
+                    }
+                }
+            });
+
+            scanners.forEach(s => {
+                if (!s.online) {
+                    alerts.push({
+                        level: 'critical',
+                        taskId: t.task_id,
+                        text: `🔴 [${t.line_name}] Камера ${s.name} OFFLINE`
+                    });
+                }
+            });
+
+            const printPct = (printed / total) * 100;
+            if (printPct >= 95 && printed < total) {
+                alerts.push({
+                    level: 'warning',
+                    taskId: t.task_id,
+                    text: `📦 [${t.line_name}] Партия заканчивается: осталось ${total - printed} шт`
+                });
+            }
+        });
+
+        if (alerts.length === 0) {
+            strip.innerHTML = `<div class="alert-badge ok">✅ Все активные линии в норме (считываемость ≥ 95%, оборудование онлайн)</div>`;
+            return;
+        }
+
+        alerts.sort((a, b) => (a.level === 'critical' ? -1 : 1));
+
+        strip.innerHTML = alerts.map(a => `
+            <div class="alert-badge ${a.level}" onclick="focusTaskCard(${a.taskId})" title="Нажмите, чтобы перейти к карточке задачи #${a.taskId}">
+                ${a.text}
             </div>
-            <div style="font-size: 0.85rem;">
-                <div>IP/Порт: <b>${p.ip}:${p.port}</b></div>
-                <div>Драйвер: <b>${p.driver_type || '-'}</b></div>
-                <div>Ribbon: <b>${p.ribbon || '-'}</b></div>
-                <div>Queue: <b>${p.queue || '0'}</b></div>
-                <div>Template: <b>${p.cur_template || '-'}</b></div>
-                <div>Напечатано: <b>${p.cur_count || '0'}</b></div>
-            </div>
-            <a href="${webLink}" target="_blank" class="btn" style="text-align: center; text-decoration: none; margin-top: 5px; background: #2a2a2a; border-color: #555;">
-                ВЕБ-ИНТЕРФЕЙС
-            </a>
-        </div>`;
+        `).join('');
     }
 
     function renderPrintersGrid(data) {
-        const grid = document.getElementById('printers-grid');
-        grid.innerHTML = '';
-        const assignedIds = new Set();
-
-        (data.lines || []).forEach(l => {
-            if (!l.printers || l.printers.length === 0) return;
-
-            let printersHtml = '';
-            l.printers.forEach(p => {
-                assignedIds.add(p.id);
-                printersHtml += createPrinterCard(p);
-            });
-
-            grid.innerHTML += `
-                <div class="line-column">
-                    <h2 class="line-column-title">Линия: ${l.name}</h2>
-                    <div class="line-printers-list">
-                        ${printersHtml}
-                    </div>
-                </div>`;
-        });
-
-        const unassigned = (data.all_printers || []).filter(p => !assignedIds.has(p.id));
-        if (unassigned.length > 0) {
-            let unassignedHtml = '';
-            unassigned.forEach(p => {
-                unassignedHtml += createPrinterCard(p);
-            });
-
-            grid.innerHTML += `
-                <div class="line-column unassigned-column">
-                    <h2 class="line-column-title" style="color:var(--warning);">Свободные устройства</h2>
-                    <div class="line-printers-list">
-                        ${unassignedHtml}
-                    </div>
-                </div>`;
-        }
+        (data.lines || []).forEach(l => { window.linesMap[l.id] = l; });
+        (data.all_printers || []).forEach(p => { window.printersMap[p.id] = p; });
     }
 
     function renderLogs(logs) {
         document.getElementById('event-log').innerHTML = (logs || []).map(l => `<div>[${l.time}] <b>${l.printer}</b>: ${l.event}</div>`).join('');
     }
 
-    async function updateControlTargets() {
-        try {
-            const res = await fetch('/api/printers');
-            const data = await res.json() || {};
-            const lineOpts = (data.lines || []).map(l => `<option value="${l.id}">${l.name}</option>`).join('');
-            document.getElementById('print_line_target').innerHTML = lineOpts;
-            document.getElementById('batch_line_target').innerHTML = lineOpts;
-        } catch (e) { console.error("Error updating targets", e); }
-    }
-
-    function addVarField() {
-        const div = document.createElement('div');
-        div.className = 'var-row'; div.style = 'display:flex; gap:10px; margin-bottom:5px;';
-        div.innerHTML = '<input type="text" class="var-key" style="flex:1;"><input type="text" class="var-val" style="flex:2;"><button class="btn" onclick="this.parentElement.remove()">X</button>';
-        document.getElementById('print_fields_container').appendChild(div);
-    }
-
-    async function sendPrintJob() {
-        const fields = {};
-        document.querySelectorAll('.var-row').forEach(r => {
-            const key = r.querySelector('.var-key').value.trim();
-            const val = r.querySelector('.var-val').value.trim();
-            if (key) fields[key] = val;
-        });
-
-        try {
-            const res = await fetch('/api/task/create', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    line_id: parseInt(document.getElementById('print_line_target').value),
-                    template_name: document.getElementById('print_template').value,
-                    dynamic_field_name: "",
-                    static_fields: fields
-                })
-            });
-
-            if (res.ok) {
-                alert('Задание отправлено на принтеры линии');
-                switchTab('monitoring');
-            } else {
-                alert('Ошибка сервера:\n' + await res.text());
-            }
-        } catch (e) {
-            alert('Ошибка связи: ' + e.message);
-        }
-    }
-
-    async function sendBatchJobV2() {
-        const lineId = parseInt(document.getElementById('batch_line_target').value);
-        const template = document.getElementById('batch_template').value;
-        const dynamicField = document.getElementById('batch_fieldname').value;
-        const codes = document.getElementById('batch_codes').value.split('\n').map(c => c.trim()).filter(c => c);
-
-        if (!template) return alert('Выберите шаблон!');
-        if (codes.length === 0) return alert('Введите коды!');
-
-        const statics = {};
-        document.querySelectorAll('.static-val').forEach(i => statics[i.dataset.key] = i.value);
-
-        try {
-            const createRes = await fetch('/api/task/create', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    line_id: lineId,
-                    template_name: template,
-                    dynamic_field_name: dynamicField,
-                    static_fields: statics
-                })
-            });
-
-            if (!createRes.ok) throw new Error(await createRes.text());
-            const { task_id } = await createRes.json();
-
-            const appendRes = await fetch('/api/task/append', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ task_id: task_id, codes: codes })
-            });
-
-            if (appendRes.ok) {
-                alert(`Задача #${task_id} успешно запущена!`);
-                document.getElementById('batch_codes').value = '';
-                switchTab('monitoring');
-            } else {
-                alert('Ошибка при загрузке кодов:\n' + await appendRes.text());
-            }
-        } catch (e) {
-            alert('Сбой создания задачи:\n' + e.message);
-        }
-    }
-
-    async function updateTemplateTargets() {
-        try {
-            const res = await fetch('/api/printers');
-            const data = await res.json() || {};
-            document.getElementById('template_printer_select').innerHTML = (data.all_printers || []).map(p => `<option value="${p.id}">${p.name}</option>`).join('');
-        } catch (e) { console.error("Error updating template targets", e); }
-    }
-
-    async function fetchPrinterTemplates() {
-        const pid = document.getElementById('template_printer_select').value;
-        if (!pid) return;
-        try {
-            const res = await fetch(`/api/templates?printer_id=${pid}`);
-            if (!res.ok) throw new Error(await res.text());
-            const tps = await res.json() || [];
-            document.getElementById('templates_list').innerHTML = tps.map(t => `
-                <li style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px; padding:5px; background:#2a2a2a; border-radius:4px;">
-                    ${t} <button class="btn" onclick="loadTemplateFields('${t}')">Выбрать</button>
-                </li>`).join('');
-        } catch (e) {
-            alert('Ошибка сервера:\n' + e.message);
-        }
-    }
-
-    async function loadTemplateFields(t) {
-        const pid = document.getElementById('template_printer_select').value;
-        try {
-            const res = await fetch(`/api/template/fields?printer_id=${pid}&template=${t}`);
-            if (!res.ok) throw new Error(await res.text());
-            const fields = await res.json() || [];
-
-            document.getElementById('batch_template').value = t;
-            document.getElementById('batch_fieldname').value = "";
-
-            const cont = document.getElementById('batch_static_fields_container');
-            cont.innerHTML = '<h4>Статические поля</h4>';
-
-            fields.forEach(f => {
-                const lower = f.toLowerCase();
-                if (lower.includes('dm') || lower.includes('datamatrix') || lower.includes('gs1')) {
-                    document.getElementById('batch_fieldname').value = f;
-                } else {
-                    cont.innerHTML += `<div class="field"><label>${f}:</label><input class="static-val" data-key="${f}"></div>`;
-                }
-            });
-
-            if (!document.getElementById('batch_fieldname').value && fields.length > 0) {
-                alert('Внимание: Динамическое поле не определено автоматически.');
-            }
-
-            switchTab('control');
-        } catch (e) {
-            alert('Ошибка загрузки полей:\n' + e.message);
-        }
-    }
-
     async function loadSettingsData() {
+        const container = document.getElementById('settings-lines-tree');
+        container.innerHTML = '<div style="color: var(--text-muted);">Обновление данных...</div>';
+
         try {
-            const lRes = await fetch('/api/lines');
-            if (!lRes.ok) throw new Error(`Сбой на бэкенде (/api/lines), код ${lRes.status}:\n${await lRes.text()}`);
-            const lines = await lRes.json() || [];
+            const [linesRes, printRes, scanRes, assignRes] = await Promise.all([
+                fetch('/api/lines'),
+                fetch('/api/printers'),
+                fetch('/api/scanners'),
+                fetch('/api/assignments')
+            ]);
+
+            const lines = await linesRes.json() || [];
+            const printData = await printRes.json() || {};
+            const allPrinters = printData.all_printers || [];
+            const allScanners = await scanRes.json() || [];
+            const assignments = await assignRes.json() || [];
 
             window.linesMap = {};
             lines.forEach(l => window.linesMap[l.id] = l);
-
-            document.getElementById('assign_line').innerHTML = lines.map(l => `<option value="${l.id}">${l.name}</option>`).join('');
-            document.getElementById('lines-list-table').innerHTML = lines.map(l => `
-                <tr>
-                    <td>${l.id}</td>
-                    <td>${l.name}</td>
-                    <td>${l.description || '-'}</td>
-                    <td><button class="btn" onclick="editLine(${l.id})">Редактировать</button></td>
-                </tr>`).join('');
-
-            const pRes = await fetch('/api/printers');
-            if (!pRes.ok) throw new Error(`Сбой на бэкенде (/api/printers), код ${pRes.status}:\n${await pRes.text()}`);
-            const pData = await pRes.json() || {};
-            const printers = pData.all_printers || [];
-
             window.printersMap = {};
-            printers.forEach(p => window.printersMap[p.id] = p);
-
-            document.getElementById('assign_printer').innerHTML = printers.map(p => `<option value="${p.id}">${p.name}</option>`).join('');
-            document.getElementById('printers-list-table').innerHTML = printers.map(p => `<tr><td>${p.id}</td><td>${p.name}</td><td>${p.ip}:${p.port}</td><td>${p.driver_type}</td><td><button class="btn" onclick="editPrinter(${p.id})">Редактировать</button></td></tr>`).join('');
-
-            const aRes = await fetch('/api/assignments');
-            if (!aRes.ok) throw new Error(`Сбой на бэкенде (/api/assignments), код ${aRes.status}:\n${await aRes.text()}`);
-            const as = await aRes.json() || [];
-            window.assignmentsList = as;
-
-            document.getElementById('assignments-table').innerHTML = as.map((a, idx) => `
-                <tr>
-                    <td>${a.line_name}</td>
-                    <td>${a.printer_name}</td>
-                    <td>${a.role}</td>
-                    <td><button class="btn" onclick="editAssignment(${idx})">Редактировать</button></td>
-                </tr>`).join('');
-        } catch (e) {
-            console.error("Критический сбой:", e);
-            alert("⚠️ ИНТЕРФЕЙС ОСТАНОВЛЕН ИЗ-ЗА ОШИБКИ СЕРВЕРА ⚠️\n\n" + e.message);
-        }
-    }
-
-    async function addPrinter() {
-        const body = {
-            id: parseInt(document.getElementById('p_id').value) || 0,
-            name: document.getElementById('p_name').value,
-            ip: document.getElementById('p_ip').value,
-            port: parseInt(document.getElementById('p_port').value),
-            driver_type: document.getElementById('p_driver').value,
-            is_active: document.getElementById('p_active').checked
-        };
-
-        try {
-            const res = await fetch('/api/printers/add', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
+            allPrinters.forEach(p => {
+                window.printersMap[p.id] = p;
             });
-            if (res.ok) {
-                alert('Принтер успешно сохранен!');
-                clearPrinterForm();
-                loadSettingsData();
+            window.scannersMap = {};
+            allScanners.forEach(s => window.scannersMap[s.id] = s);
+
+            const printerLineMap = {};
+            const printerRoleMap = {};
+            assignments.forEach(a => {
+                printerLineMap[a.printer_id] = a.line_id;
+                printerRoleMap[a.printer_id] = a.role;
+            });
+
+            allPrinters.forEach(p => {
+                if (printerLineMap[p.id]) p.line_id = printerLineMap[p.id];
+                if (printerRoleMap[p.id]) p.role = printerRoleMap[p.id];
+            });
+
+            const lineOptions = lines.map(l => `<option value="${l.id}">${l.name}</option>`).join('');
+            document.getElementById('p_line_assign').innerHTML = '<option value="">-- Без привязки --</option>' + lineOptions;
+            document.getElementById('s_line').innerHTML = lineOptions;
+            document.getElementById('s_target_device').innerHTML = '<option value="">-- Не выбран --</option>' +
+                allPrinters.map(p => `<option value="${p.id}">${p.name} (${p.ip})</option>`).join('');
+
+            container.innerHTML = lines.map(line => {
+                const linePrinters = allPrinters.filter(p => printerLineMap[p.id] === line.id);
+                const lineScanners = allScanners.filter(s => s.line_id === line.id);
+
+                const printersHtml = linePrinters.length ? linePrinters.map(p => `
+                <div style="background:#1e1e1e; border:1px solid #333; border-radius:6px; padding:10px; display:flex; justify-content:space-between; align-items:center;">
+                    <div>
+                        <b>🖨️ ${p.name}</b>
+                        <span style="font-size:0.75rem; background:#2a2a2a; padding:2px 6px; border-radius:4px; margin-left:6px; color:var(--primary);">${printerRoleMap[p.id] || 'PRIMARY'}</span>
+                        <div style="font-size:0.8rem; color:#aaa; margin-top:2px;">${p.ip}:${p.port} (${p.driver_type})</div>
+                    </div>
+                    <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="openPrinterModal(${p.id})">ИЗМЕНИТЬ</button>
+                </div>
+            `).join('') : '<div style="color:#666; font-size:0.85rem; padding:5px;">Нет привязанных принтеров</div>';
+
+                const scannersHtml = lineScanners.length ? lineScanners.map(s => `
+                <div style="background:#1e1e1e; border:1px solid #333; border-radius:6px; padding:10px; display:flex; justify-content:space-between; align-items:center;">
+                    <div>
+                        <b>📷 ${s.name}</b>
+                        <span style="font-size:0.75rem; background:#2a2a2a; padding:2px 6px; border-radius:4px; margin-left:6px; color:#a78bfa;">${scannerRoleLabel(s.role)}</span>
+                        <div style="font-size:0.8rem; color:#aaa; margin-top:2px;">${s.address}:${s.port || '-'}</div>
+                    </div>
+                    <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="openScannerModal(${s.id})">ИЗМЕНИТЬ</button>
+                </div>
+            `).join('') : '<div style="color:#666; font-size:0.85rem; padding:5px;">Нет привязанных камер</div>';
+
+                return `
+            <div style="background:var(--surface); border:1px solid #2d2d2d; border-radius:8px; padding:15px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #333; padding-bottom:10px; margin-bottom:12px;">
+                    <div>
+                        <span style="font-size:1.15rem; font-weight:bold; color:#fff;">Линия: ${line.name}</span>
+                        ${line.description ? `<span style="color:var(--text-muted); font-size:0.85rem; margin-left:10px;">(${line.description})</span>` : ''}
+                    </div>
+                    <div style="display:flex; gap:8px;">
+                        <button class="btn" style="font-size:0.8rem; background:#292929;" onclick="openPrinterModal(null, ${line.id})">+ Принтер</button>
+                        <button class="btn" style="font-size:0.8rem; background:#292929;" onclick="openScannerModal(null, ${line.id})">+ Сканер</button>
+                        <button class="btn" style="font-size:0.8rem;" onclick="openLineModal(${line.id})">Параметры линии</button>
+                    </div>
+                </div>
+
+                <div style="display:grid; grid-template-columns: 1fr 1fr; gap:15px;">
+                    <div>
+                        <div style="font-size:0.75rem; text-transform:uppercase; color:#777; font-weight:bold; margin-bottom:6px;">Принтеры маркировки</div>
+                        <div style="display:flex; flex-direction:column; gap:8px;">${printersHtml}</div>
+                    </div>
+                    <div>
+                        <div style="font-size:0.75rem; text-transform:uppercase; color:#777; font-weight:bold; margin-bottom:6px;">Камеры верификации</div>
+                        <div style="display:flex; flex-direction:column; gap:8px;">${scannersHtml}</div>
+                    </div>
+                </div>
+            </div>`;
+            }).join('');
+
+            const unassignedPrinters = allPrinters.filter(p => !printerLineMap[p.id]);
+            const unassignedBox = document.getElementById('settings-unassigned-box');
+            const unassignedList = document.getElementById('settings-unassigned-list');
+
+            if (unassignedPrinters.length > 0) {
+                unassignedBox.style.display = 'block';
+                unassignedList.innerHTML = unassignedPrinters.map(p => `
+                <div style="background:#1a1a1a; border:1px solid #333; border-radius:6px; padding:10px; display:flex; justify-content:space-between; align-items:center;">
+                    <div>
+                        <b>${p.name}</b> (${p.ip})
+                        <div style="font-size:0.75rem; color:#888;">${p.driver_type}</div>
+                    </div>
+                    <button class="btn" style="font-size:0.75rem;" onclick="openPrinterModal(${p.id})">Привязать</button>
+                </div>
+            `).join('');
             } else {
-                alert('СЕРВЕР ОТКЛОНИЛ СОХРАНЕНИЕ:\n' + await res.text());
+                unassignedBox.style.display = 'none';
             }
+
         } catch (e) {
-            alert('Сбой сети: ' + e.message);
+            container.innerHTML = `<div style="color:var(--danger);">Ошибка загрузки: ${e.message}</div>`;
         }
     }
 
-    function editPrinter(id) {
-        const p = window.printersMap[id];
-        if (!p) return;
-
-        document.getElementById('p_id').value = p.id;
-        document.getElementById('p_name').value = p.name;
-        document.getElementById('p_ip').value = p.ip;
-        document.getElementById('p_port').value = p.port;
-        document.getElementById('p_driver').value = p.driver_type;
-        document.getElementById('p_active').checked = p.is_active;
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-
-    function clearPrinterForm() {
-        document.getElementById('p_id').value = '';
-        document.getElementById('p_name').value = '';
-        document.getElementById('p_ip').value = '';
-        document.getElementById('p_port').value = '9100';
-    }
-
-    function editLine(id) {
-        const l = window.linesMap[id];
-        if (!l) return;
-
-        document.getElementById('l_id').value = l.id;
-        document.getElementById('l_name').value = l.name;
-        document.getElementById('l_desc').value = l.description || '';
-
-        document.getElementById('line_form_title').innerText = 'Редактировать линию';
-        document.getElementById('l_submit_btn').innerText = 'СОХРАНИТЬ ИЗМЕНЕНИЯ';
-        document.getElementById('l_submit_btn').style.background = 'var(--success)';
-        document.getElementById('l_clear_btn').style.display = 'block';
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-
-    function clearLineForm() {
-        document.getElementById('l_id').value = '';
-        document.getElementById('l_name').value = '';
-        document.getElementById('l_desc').value = '';
-
-        document.getElementById('line_form_title').innerText = 'Создать линию';
-        document.getElementById('l_submit_btn').innerText = 'СОЗДАТЬ';
-        document.getElementById('l_submit_btn').style.background = 'var(--primary)';
-        document.getElementById('l_clear_btn').style.display = 'none';
+    function openLineModal(id = null) {
+        const modal = document.getElementById('line_modal');
+        document.getElementById('l_id').value = id || '';
+        if (id && window.linesMap[id]) {
+            const l = window.linesMap[id];
+            document.getElementById('l_name').value = l.name;
+            document.getElementById('l_desc').value = l.description || '';
+            document.getElementById('line_modal_title').innerText = 'Редактировать линию';
+        } else {
+            document.getElementById('l_name').value = '';
+            document.getElementById('l_desc').value = '';
+            document.getElementById('line_modal_title').innerText = 'Новая линия';
+        }
+        modal.showModal();
     }
 
     async function saveLine() {
-        const lineIdStr = document.getElementById('l_id').value;
-        const isEdit = lineIdStr !== '';
-
+        const idStr = document.getElementById('l_id').value;
         const body = {
-            name: document.getElementById('l_name').value,
-            description: document.getElementById('l_desc').value,
+            name: document.getElementById('l_name').value.trim(),
+            description: document.getElementById('l_desc').value.trim(),
             is_active: true
         };
+        if (idStr) body.id = parseInt(idStr);
+        if (!body.name) return alert('Введите имя линии!');
 
-        if (isEdit) {
-            body.id = parseInt(lineIdStr);
+        const res = await fetch('/api/lines', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+        if (res.ok) {
+            document.getElementById('line_modal').close();
+            loadSettingsData();
+        } else {
+            alert('Ошибка: ' + await res.text());
+        }
+    }
+
+    function openPrinterModal(id = null, defaultLineId = null) {
+        const modal = document.getElementById('printer_modal');
+        document.getElementById('p_id').value = id || '';
+
+        if (id && window.printersMap[id]) {
+            const p = window.printersMap[id];
+            document.getElementById('p_name').value = p.name;
+            document.getElementById('p_ip').value = p.ip;
+            document.getElementById('p_port').value = p.port || 9100;
+            document.getElementById('p_driver').value = p.driver_type;
+            document.getElementById('p_active').checked = p.is_active;
+
+            document.getElementById('p_pumper_mode').value = p.pumper_mode || 'fast_single';
+            document.getElementById('p_buffer_limit').value = p.buffer_limit || 30;
+            document.getElementById('p_lead_loop').value = p.lead_loop || 5;
+
+            document.getElementById('p_line_assign').value = p.line_id || '';
+            document.getElementById('p_role_assign').value = p.role || 'PRIMARY';
+
+            const s = parsePrinterSettings(p.settings);
+            document.getElementById('p_bcs_device').value = s.bcs_device || '';
+            document.getElementById('p_capture_weight').checked = !!s.capture_weight;
+            document.getElementById('p_bizerba_conveyor').checked = !!s.conveyor;
+            document.getElementById('p_record_gxnet').checked = !!s.record_gxnet;
+
+            renderMappingRows(s);
+
+            document.getElementById('printer_modal_title').innerText = 'Редактировать принтер';
+        } else {
+            document.getElementById('p_name').value = '';
+            document.getElementById('p_ip').value = '';
+            document.getElementById('p_port').value = '9100';
+            document.getElementById('p_driver').value = 'videojet';
+            document.getElementById('p_active').checked = true;
+            document.getElementById('p_pumper_mode').value = 'fast_single';
+            document.getElementById('p_buffer_limit').value = '30';
+            document.getElementById('p_lead_loop').value = '5';
+            document.getElementById('p_line_assign').value = defaultLineId || '';
+            document.getElementById('p_role_assign').value = 'PRIMARY';
+
+            document.getElementById('p_bcs_device').value = '';
+            document.getElementById('p_capture_weight').checked = false;
+            document.getElementById('p_bizerba_conveyor').checked = false;
+            document.getElementById('p_record_gxnet').checked = false;
+
+            renderMappingRows({});
+
+            document.getElementById('printer_modal_title').innerText = 'Добавить принтер';
         }
 
-        try {
-            // Если бэкенд использует POST /api/lines и для создания, и для обновления (определяя по ID), логика верна.
-            // Если для редактирования нужен PUT, измените метод на: isEdit ? 'PUT' : 'POST'
-            const res = await fetch('/api/lines', {
+        togglePumperFields();
+        toggleDriverExtraFields();
+        modal.showModal();
+    }
+
+    async function submitPrinterModal() {
+        const id = parseInt(document.getElementById('p_id').value) || 0;
+        const lineId = parseInt(document.getElementById('p_line_assign').value) || 0;
+        const role = document.getElementById('p_role_assign').value;
+        const driverType = document.getElementById('p_driver').value;
+
+        const body = {
+            id: id,
+            name: document.getElementById('p_name').value.trim(),
+            ip: document.getElementById('p_ip').value.trim(),
+            port: parseInt(document.getElementById('p_port').value) || 9100,
+            driver_type: driverType,
+            pumper_mode: document.getElementById('p_pumper_mode').value,
+            buffer_limit: parseInt(document.getElementById('p_buffer_limit').value) || 30,
+            lead_loop: parseInt(document.getElementById('p_lead_loop').value) || 5,
+            is_active: document.getElementById('p_active').checked
+        };
+
+        // Сохраняем прочие кастомные ключи settings (например, trace_wire), если редактируем существующий принтер
+        const existingPrinter = id && window.printersMap[id] ? window.printersMap[id] : null;
+        const settings = parsePrinterSettings(existingPrinter?.settings);
+
+        if (driverType === 'bizerba') {
+            settings.bcs_device = document.getElementById('p_bcs_device').value.trim() || 'GLPMax';
+            settings.capture_weight = document.getElementById('p_capture_weight').checked;
+            settings.conveyor = document.getElementById('p_bizerba_conveyor').checked;
+            settings.record_gxnet = document.getElementById('p_record_gxnet').checked;
+        }
+
+        const fieldMap = collectMappingRows();
+        if (Object.keys(fieldMap).length > 0) {
+            settings.field_map = fieldMap;
+        } else {
+            delete settings.field_map;
+        }
+
+        body.settings = settings;
+
+        const saveRes = await fetch('/api/printers/add', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+
+        if (!saveRes.ok) return alert('Ошибка сохранения принтера: ' + await saveRes.text());
+        const savedPrinter = await saveRes.json();
+        const targetPrinterId = id || savedPrinter.printer_id;
+
+        if (lineId && targetPrinterId) {
+            await fetch('/api/assignments', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
+                body: JSON.stringify({ line_id: lineId, printer_id: targetPrinterId, role: role })
             });
-            if (res.ok) {
-                alert(isEdit ? 'Линия успешно обновлена!' : 'Линия успешно создана!');
-                clearLineForm();
-                loadSettingsData();
-            } else {
-                alert('СЕРВЕР ОТКЛОНИЛ ЗАПРОС:\n' + await res.text());
+        }
+
+        document.getElementById('printer_modal').close();
+        loadSettingsData();
+    }
+
+    function openScannerModal(id = null, defaultLineId = null) {
+        const modal = document.getElementById('scanner_modal');
+        document.getElementById('s_id').value = id || '';
+
+        if (id && window.scannersMap[id]) {
+            const s = window.scannersMap[id];
+            document.getElementById('s_line').value = s.line_id;
+            document.getElementById('s_name').value = s.name;
+            document.getElementById('s_address').value = s.address;
+            document.getElementById('s_port').value = s.port || 3000;
+            document.getElementById('s_role').value = s.role || 'INLINE_VERIFIER';
+            document.getElementById('s_target_device').value = s.target_device_id || '';
+            document.getElementById('s_active').checked = !!s.is_active;
+            document.getElementById('scanner_modal_title').innerText = 'Редактировать сканер';
+        } else {
+            document.getElementById('s_line').value = defaultLineId || document.getElementById('s_line').value;
+            document.getElementById('s_name').value = '';
+            document.getElementById('s_address').value = '';
+            document.getElementById('s_port').value = '3000';
+            document.getElementById('s_role').value = 'INLINE_VERIFIER';
+            document.getElementById('s_target_device').value = '';
+            document.getElementById('s_active').checked = true;
+            document.getElementById('scanner_modal_title').innerText = 'Добавить сканер';
+        }
+
+        toggleScannerTarget();
+        modal.showModal();
+    }
+
+    async function submitScannerModal() {
+        const body = {
+            id: parseInt(document.getElementById('s_id').value) || 0,
+            line_id: parseInt(document.getElementById('s_line').value),
+            name: document.getElementById('s_name').value.trim(),
+            driver_type: 'tcp_camera',
+            address: document.getElementById('s_address').value.trim(),
+            port: parseInt(document.getElementById('s_port').value) || 0,
+            role: document.getElementById('s_role').value,
+            target_device_id: parseInt(document.getElementById('s_target_device').value) || null,
+            is_active: document.getElementById('s_active').checked
+        };
+
+        const res = await fetch('/api/scanners', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body)
+        });
+
+        if (res.ok) {
+            document.getElementById('scanner_modal').close();
+            loadSettingsData();
+        } else {
+            alert('Ошибка: ' + await res.text());
+        }
+    }
+
+    function toggleScannerTarget() {
+        const isInlineVerifier = document.getElementById('s_role').value === 'INLINE_VERIFIER';
+        document.getElementById('s_target_field').style.display = isInlineVerifier ? 'block' : 'none';
+        document.getElementById('s_target_device').disabled = !isInlineVerifier;
+    }
+
+    let scannerHistoryTimer = null;
+
+    function showScannerReads(scannerId, scannerName) {
+        const dialog = document.getElementById('scanner_history_dialog');
+        const content = document.getElementById('scanner_history_content');
+        document.getElementById('scanner_history_title').innerText = `История чтений: ${scannerName}`;
+        content.innerHTML = '<div style="color:var(--text-muted);">Загрузка...</div>';
+        if (!dialog.open) dialog.showModal();
+        clearInterval(scannerHistoryTimer);
+        loadScannerReads(scannerId);
+        scannerHistoryTimer = setInterval(() => {
+            if (!dialog.open) {
+                clearInterval(scannerHistoryTimer);
+                scannerHistoryTimer = null;
+                return;
             }
+            loadScannerReads(scannerId);
+        }, 2000);
+    }
+
+    function closeScannerHistory() {
+        clearInterval(scannerHistoryTimer);
+        scannerHistoryTimer = null;
+        document.getElementById('scanner_history_dialog').close();
+    }
+
+    async function loadScannerReads(scannerId) {
+        const content = document.getElementById('scanner_history_content');
+        try {
+            const res = await fetch(`/api/scanners/reads?scanner_id=${scannerId}&limit=100`);
+            if (!res.ok) throw new Error(await res.text());
+            const reads = await res.json() || [];
+            if (!reads.length) {
+                content.innerHTML = '<div style="color:var(--text-muted);">Чтений пока нет</div>';
+                return;
+            }
+            content.innerHTML = `<table style="margin-bottom:0;">
+                <thead><tr><th>Время</th><th>Код</th></tr></thead>
+                <tbody>${reads.map(read => `<tr>
+                    <td>${formatScannerTime(read.read_at)}</td>
+                    <td class="scanner-code">${esc(read.code || '-')}</td>
+                </tr>`).join('')}</tbody>
+            </table>`;
         } catch (e) {
-            alert('Сбой сети: ' + e.message);
+            content.innerHTML = `<div style="color:var(--danger);">Ошибка загрузки: ${e.message}</div>`;
         }
     }
 
-    /* НОВЫЙ ФУНКЦИОНАЛ: Управление формой привязок */
-    function editAssignment(index) {
-        const a = window.assignmentsList[index];
-        if (!a) return;
-
-        // Поиск ID по именам в кэшированных данных интерфейса
-        let lineId = '';
-        for (let id in window.linesMap) {
-            if (window.linesMap[id].name === a.line_name) { lineId = id; break; }
-        }
-        let printerId = '';
-        for (let id in window.printersMap) {
-            if (window.printersMap[id].name === a.printer_name) { printerId = id; break; }
-        }
-
-        if (lineId) document.getElementById('assign_line').value = lineId;
-        if (printerId) document.getElementById('assign_printer').value = printerId;
-        document.getElementById('assign_role').value = a.role;
-        document.getElementById('assign_is_edit').value = "1";
-
-        document.getElementById('assign_form_title').innerText = 'Изменить привязку';
-        document.getElementById('assign_submit_btn').innerText = 'ОБНОВИТЬ ПРИВЯЗКУ';
-        document.getElementById('assign_submit_btn').style.background = 'var(--success)';
-        document.getElementById('assign_submit_btn').style.color = 'white';
-        document.getElementById('assign_clear_btn').style.display = 'block';
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+    function addMappingRow(sourceKey = '', targetField = '') {
+        const container = document.getElementById('mapping_rows_container');
+        if (!container) return;
+        const row = document.createElement('div');
+        row.className = 'mapping-row';
+        row.style.cssText = 'display:grid; grid-template-columns: 1fr 20px 1fr 28px; gap:5px; align-items:center;';
+        row.innerHTML = `
+            <input type="text" class="map-src" placeholder="Поле 1С (date01)" value="${esc(sourceKey)}" style="padding:5px; font-size:0.8rem;">
+            <span style="text-align:center; color:#666;">→</span>
+            <input type="text" class="map-dst" placeholder="Поле принтера (BM[18])" value="${esc(targetField)}" style="padding:5px; font-size:0.8rem;">
+            <button type="button" class="btn" style="padding:4px; color:var(--danger); border-color:#444;" onclick="this.parentElement.remove()">✕</button>
+        `;
+        container.appendChild(row);
     }
 
-    // Функция парсинга и рендеринга шаблона на Canvas
-    function renderTemplateToCanvas(rawBody) {
-        const canvas = document.getElementById('labelCanvas');
-        const ctx = canvas.getContext('2d');
+    function renderMappingRows(settingsObj) {
+        const container = document.getElementById('mapping_rows_container');
+        if (!container) return;
+        container.innerHTML = '';
+        const map = (settingsObj && settingsObj.field_map) ? settingsObj.field_map : {};
+        const keys = Object.keys(map);
+        if (keys.length === 0) {
+            return; // Пусто — работают дефолтные правила драйвера
+        }
+        keys.forEach(k => addMappingRow(k, map[k]));
+    }
 
-        // Очищаем холст перед новой отрисовкой (белый фон этикетки)
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        // Дефолтные настройки пера для симуляции термопечати (черно-белая)
-        ctx.fillStyle = '#000000';
-        ctx.strokeStyle = '#000000';
-        ctx.lineWidth = 2;
-
-        // Разбиваем шаблон на строки
-        const lines = rawBody.split('\n');
-
-        lines.forEach(line => {
-            // Очищаем пробелы и приводим к верхнему регистру для парсинга команд
-            const cleanLine = line.trim();
-            const upperLine = cleanLine.toUpperCase();
-
-            // 1. Парсинг размеров этикетки (SIZE 50 mm, 40 mm или SIZE 400, 300)
-            if (upperLine.startsWith('SIZE')) {
-                const matches = cleanLine.match(/SIZE\s+([\d.]+)\s*(mm)?\s*,\s*([\d.]+)/i);
-                if (matches) {
-                    let w = parseFloat(matches[1]);
-                    let h = parseFloat(matches[3]);
-                    // Если указано в мм, условно переводим в пиксели для масштаба (1мм ~ 6px для наглядности)
-                    if (matches[2] && matches[2].toLowerCase() === 'mm') {
-                        canvas.width = w * 7;
-                        canvas.height = h * 7;
-                    } else {
-                        canvas.width = w;
-                        canvas.height = h;
-                    }
-                    // Перерисовываем фон после изменения размеров холста
-                    ctx.fillStyle = '#FFFFFF';
-                    ctx.fillRect(0, 0, canvas.width, canvas.height);
-                    ctx.fillStyle = '#000000';
-                }
-            }
-
-            // 2. Парсинг текстовых полей (TEXT x,y,"font",rotation,x-multi,y-multi,"content")
-            if (upperLine.startsWith('TEXT')) {
-                // Регулярка извлекает: x, y, шрифт, а также контент в кавычках в самом конце
-                const textMatch = cleanLine.match(/TEXT\s+(\d+)\s*,\s*(\d+)\s*,\s*"([^"]+)"\s*,\s*\d+\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*"([^"]+)"/i);
-                if (textMatch) {
-                    const x = parseInt(textMatch[1]);
-                    const y = parseInt(textMatch[2]);
-                    const sizeMultiplier = parseFloat(textMatch[5]) * 14; // Масштабирование шрифта
-                    const content = textMatch[6];
-
-                    ctx.font = `bold ${sizeMultiplier}px monospace`;
-                    ctx.fillText(content, x, y + sizeMultiplier); // Смещение по Y, так как в Canvas отсчет от базовой линии
-                }
-            }
-
-            // 3. Парсинг 2D датаматриксов маркировки (DMATRIX x,y,width,height,"content")
-            if (upperLine.startsWith('DMATRIX')) {
-                const dmMatch = cleanLine.match(/DMATRIX\s+(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*"([^"]+)"/i);
-                if (dmMatch) {
-                    const x = parseInt(dmMatch[1]);
-                    const y = parseInt(dmMatch[2]);
-                    const w = parseInt(dmMatch[3]);
-                    const h = parseInt(dmMatch[4]);
-                    const content = dmMatch[5];
-
-                    // Рисуем рамку и внутреннюю сетку-заполнитель, имитируя DataMatrix
-                    ctx.fillStyle = '#000000';
-                    ctx.fillRect(x, y, w, h);
-
-                    // "Вырезаем" белые пиксели для симуляции паттерна QR/DataMatrix
-                    ctx.fillStyle = '#FFFFFF';
-                    for (let i = 2; i < w; i += 8) {
-                        for (let j = 2; j < h; j += 8) {
-                            if ((i+j) % 3 === 0) {
-                                ctx.fillRect(x + i, y + j, 4, 4);
-                            }
-                        }
-                    }
-
-                    // Метка поверх, чтобы инженер понимал, какое поле сюда подставится
-                    ctx.fillStyle = '#000000';
-                    ctx.font = '10px sans-serif';
-                    ctx.fillText("[DataMatrix: " + (content.length > 10 ? content.substring(0,10)+"..." : content) + "]", x, y - 4);
-                }
-            }
-
-            // 4. Парсинг классических штрихкодов (BARCODE x,y,"type",height,human-readable,rotation,narrow,wide,"content")
-            if (upperLine.startsWith('BARCODE')) {
-                const bcMatch = cleanLine.match(/BARCODE\s+(\d+)\s*,\s*(\d+)\s*,\s*"[^"]+"\s*,\s*(\d+)\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*"([^"]+)"/i);
-                if (bcMatch) {
-                    const x = parseInt(bcMatch[1]);
-                    const y = parseInt(bcMatch[2]);
-                    const h = parseInt(bcMatch[3]);
-                    const content = bcMatch[4];
-
-                    // Рисуем "зебру" штрихкода
-                    ctx.fillStyle = '#000000';
-                    let currentX = x;
-                    for (let b = 0; b < 15; b++) {
-                        ctx.fillRect(currentX, y, 3, h);
-                        currentX += 6;
-                    }
-                    ctx.font = '12px monospace';
-                    ctx.fillText(content, x, y + h + 14);
-                }
+    function collectMappingRows() {
+        const fieldMap = {};
+        document.querySelectorAll('#mapping_rows_container .mapping-row').forEach(row => {
+            const src = row.querySelector('.map-src')?.value.trim();
+            const dst = row.querySelector('.map-dst')?.value.trim();
+            if (src && dst) {
+                fieldMap[src] = dst;
             }
         });
-    }
-
-    // Модифицированная функция выбора шаблона из списка
-    async function selectAndPreviewTemplate(templateName) {
-        document.getElementById('visualizer_title').innerText = templateName;
-
-        try {
-            // 1. Сначала запрашиваем сырой текст для визуализатора
-            const resRaw = await fetch(`/api/template/raw?template=${encodeURIComponent(templateName)}`);
-            if (resRaw.ok) {
-                const data = await resRaw.json();
-                renderTemplateToCanvas(data.body || "");
-            } else {
-                // Если шаблона нет в локальной БД (например, это Videojet) — очищаем канвас и пишем текст
-                const canvas = document.getElementById('labelCanvas');
-                const ctx = canvas.getContext('2d');
-                ctx.fillStyle = '#FFFFFF';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.fillStyle = '#888888';
-                ctx.font = '14px sans-serif';
-                ctx.fillText("Превью недоступно для сетевых макетов", 20, 50);
-            }
-        } catch (e) {
-            console.error("Visualizer error:", e);
-        }
-
-        // 2. Вызываем оригинальный метод загрузки полей, чтобы не ломать логику привязки
-        loadTemplateFields(templateName);
-    }
-
-    function clearAssignForm() {
-        document.getElementById('assign_is_edit').value = "0";
-        document.getElementById('assign_form_title').innerText = 'Привязать к линии';
-        document.getElementById('assign_submit_btn').innerText = 'ПРИВЯЗАТЬ';
-        document.getElementById('assign_submit_btn').style.background = 'var(--warning)';
-        document.getElementById('assign_submit_btn').style.color = 'black';
-        document.getElementById('assign_clear_btn').style.display = 'none';
-    }
-
-    async function assignPrinter() {
-        const isEdit = document.getElementById('assign_is_edit').value === "1";
-        try {
-            const res = await fetch('/api/assignments', {
-                method: 'POST', // Стандартный метод привязки в RovnoMark перетирает или обновляет связи в SQLite
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    line_id: parseInt(document.getElementById('assign_line').value),
-                    printer_id: parseInt(document.getElementById('assign_printer').value),
-                    role: document.getElementById('assign_role').value
-                })
-            });
-            if (res.ok) {
-                alert(isEdit ? 'Привязка успешно изменена!' : 'Привязка выполнена успешно!');
-                clearAssignForm();
-                loadSettingsData();
-            } else {
-                alert('ОШИБКА ПРИВЯЗКИ:\n' + await res.text());
-            }
-        } catch (e) {
-            alert('Сбой сети: ' + e.message);
-        }
+        return fieldMap;
     }
 
     setInterval(fetchPrintersStatus, 5000);

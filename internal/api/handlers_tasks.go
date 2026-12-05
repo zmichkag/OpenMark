@@ -208,7 +208,9 @@ func (s *Server) handleTaskAppend(w http.ResponseWriter, r *http.Request) {
 			}
 			item.Code = parsedMark.ToDBFormat()
 		} else {
-			item.Code = strings.TrimSpace(item.Code)
+			// Если валидация выключена — ВСЕ РАВНО нормализуем под единый канонический формат!
+			item.Code = marking.NormalizeToCanonical(item.Code)
+			// slog.Debug("Append: Коды нормализованы")
 		}
 
 		inboundItems = append(inboundItems, item)
@@ -224,7 +226,7 @@ func (s *Server) handleTaskAppend(w http.ResponseWriter, r *http.Request) {
 
 	lineID, err := s.store.GetLineIDByTask(taskID)
 	if err == nil {
-		s.taskProcessor.StartPumping(lineID, taskID)
+		s.taskProcessor.StartPumping(context.Background(), lineID, taskID)
 	}
 
 	rndText, _ := s.store.GetRndTextByTask(taskID)
@@ -274,6 +276,10 @@ func (s *Server) handleTaskStop(w http.ResponseWriter, r *http.Request) {
 		sendJSONError(w, http.StatusInternalServerError, "Ошибка при сохранении статуса задачи: "+err.Error())
 		return
 	}
+
+	// Даем время асинхронным драйверам (Valentin TD, Markem Async, Bizerba)
+	// дочитать хвост подтверждений из TCP-сокетов перед снятием финального индекса
+	time.Sleep(300 * time.Millisecond)
 
 	slog.Info("[STOP] Статус задачи изменен на 'stopped'. Опрос и сведение баланса линии...",
 		"task_id", taskID, "line_id", lineID)
@@ -523,25 +529,28 @@ func (s *Server) handleDashboardLive(w http.ResponseWriter, r *http.Request) {
 	printerCatalog := make(map[int]map[string]interface{})
 	offlineCount := 0
 
-	for _, cfg := range allPrintersConfig {
-		st := states[cfg.ID]
-		isOffline := strings.Contains(st.Status, "ОФФЛАЙН") || st.Status == "INITIALIZING"
+	for _, printerConfig := range allPrintersConfig {
+		if !printerConfig.IsActive {
+			continue
+		}
+		printerState := states[printerConfig.ID]
+		isOffline := strings.Contains(printerState.Status, "ОФФЛАЙН") || printerState.Status == "INITIALIZING"
 		if isOffline {
 			offlineCount++
 		}
 
-		printerCatalog[cfg.ID] = map[string]interface{}{
-			"id":           cfg.ID,
-			"name":         cfg.Name,
-			"ip":           cfg.IP,
-			"port":         cfg.Port,
-			"driver_type":  cfg.DriverType,
-			"is_active":    cfg.IsActive,
-			"status":       st.Status,
-			"ribbon":       st.Ribbon,
-			"queue_free":   st.Queue,
-			"cur_count":    st.CurCount,
-			"cur_template": st.CurTemplate,
+		printerCatalog[printerConfig.ID] = map[string]interface{}{
+			"id":           printerConfig.ID,
+			"name":         printerConfig.Name,
+			"ip":           printerConfig.IP,
+			"port":         printerConfig.Port,
+			"driver_type":  printerConfig.DriverType,
+			"is_active":    printerConfig.IsActive,
+			"status":       printerState.Status,
+			"ribbon":       printerState.Ribbon,
+			"queue_free":   printerState.Queue,
+			"cur_count":    printerState.CurCount,
+			"cur_template": printerState.CurTemplate,
 		}
 	}
 
@@ -556,4 +565,66 @@ func (s *Server) handleDashboardLive(w http.ResponseWriter, r *http.Request) {
 		"printers":  printerCatalog,
 		"logs":      logs,
 	})
+}
+
+func (s *Server) handleTaskCodesDump(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		sendJSONError(w, http.StatusMethodNotAllowed, "Разрешен только метод GET")
+		return
+	}
+
+	taskIDStr := strings.TrimPrefix(r.URL.Path, "/api/task_codes/")
+	if taskIDStr == "" || strings.Contains(taskIDStr, "/") {
+		taskIDStr = r.URL.Query().Get("task_id")
+	}
+
+	taskID, err := strconv.Atoi(taskIDStr)
+	if err != nil || taskID <= 0 {
+		sendJSONError(w, http.StatusBadRequest, "Неверный или отсутствующий ID задания")
+		return
+	}
+
+	codes, err := s.store.GetTaskCodesDump(taskID)
+	if err != nil {
+		slog.Error("API TASK-CODES-DUMP: Сбой вычитки", "task_id", taskID, "err", err)
+		sendJSONError(w, http.StatusInternalServerError, "Ошибка БД: "+err.Error())
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(codes); err != nil {
+		slog.Error("API TASK-CODES-DUMP: Сбой потоковой передачи JSON", "task_id", taskID, "err", err)
+	}
+}
+
+func (s *Server) handleTaskCodesScanDump(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		sendJSONError(w, http.StatusMethodNotAllowed, "Разрешен только метод GET")
+		return
+	}
+
+	taskIDStr := strings.TrimPrefix(r.URL.Path, "/api/task_codes_scan/")
+	if taskIDStr == "" || strings.Contains(taskIDStr, "/") {
+		taskIDStr = r.URL.Query().Get("task_id")
+	}
+
+	taskID, err := strconv.Atoi(taskIDStr)
+	if err != nil || taskID <= 0 {
+		sendJSONError(w, http.StatusBadRequest, "Неверный или отсутствующий ID задания")
+		return
+	}
+
+	scans, err := s.store.GetTaskScanReadsDump(taskID)
+	if err != nil {
+		slog.Error("API TASK-CODES-SCAN-DUMP: Сбой вычитки", "task_id", taskID, "err", err)
+		sendJSONError(w, http.StatusInternalServerError, "Ошибка БД: "+err.Error())
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if err := json.NewEncoder(w).Encode(scans); err != nil {
+		slog.Error("API TASK-CODES-SCAN-DUMP: Сбой потоковой передачи JSON", "task_id", taskID, "err", err)
+	}
 }
