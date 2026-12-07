@@ -2,7 +2,6 @@ package storage
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"rovnoMark/internal/models"
 	"strings"
@@ -138,10 +137,8 @@ func normalizeAndValidateScanner(scanner *models.ScannerConfig) error {
 	default:
 		return fmt.Errorf("неподдерживаемая роль сканера %q", scanner.Role)
 	}
-	if !json.Valid([]byte(scanner.SettingsJSON)) {
-		return fmt.Errorf("settings_json содержит некорректный JSON")
-	}
-	return nil
+	_, err := scanner.DuplicateSettings()
+	return err
 }
 
 func nullablePort(port int) interface{} {
