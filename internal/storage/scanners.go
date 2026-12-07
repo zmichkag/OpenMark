@@ -150,6 +150,23 @@ func nullablePort(port int) interface{} {
 
 // RecordScannerRead сохраняет успешное чтение в отдельном журнале сканера.
 func (s *Store) RecordScannerRead(scanner models.ScannerConfig, code string, rawData []byte, readAt time.Time) (*models.ScannerRead, error) {
+	taskID, err := s.GetActiveTaskByLine(scanner.LineID)
+	if err != nil {
+		return nil, fmt.Errorf("ошибка поиска активной задачи линии ID=%d: %w", scanner.LineID, err)
+	}
+	return recordScannerRead(s.getCodesDB(), scanner, taskID, code, rawData, readAt)
+}
+
+// RecordStreamRead использует задание, определённое при получении кадра.
+func (s *Store) RecordStreamRead(scanner models.ScannerConfig, taskID int, code string, rawData []byte, readAt time.Time) (*models.ScannerRead, string, error) {
+	s.rotateCodesDBIfNeeded()
+	s.codesMu.RLock()
+	defer s.codesMu.RUnlock()
+	read, err := recordScannerRead(s.codesDB, scanner, taskID, code, rawData, readAt)
+	return read, s.scannerShardLocked(), err
+}
+
+func recordScannerRead(db *sql.DB, scanner models.ScannerConfig, taskID int, code string, rawData []byte, readAt time.Time) (*models.ScannerRead, error) {
 	code = strings.TrimSpace(strings.ReplaceAll(code, "\x1d", "<GS>"))
 	if code == "" {
 		return nil, fmt.Errorf("пустой код сканирования")
@@ -162,17 +179,11 @@ func (s *Store) RecordScannerRead(scanner models.ScannerConfig, code string, raw
 		rawData = []byte{}
 	}
 
-	taskID, err := s.GetActiveTaskByLine(scanner.LineID)
-	if err != nil {
-		return nil, fmt.Errorf("ошибка поиска активной задачи линии ID=%d: %w", scanner.LineID, err)
-	}
 	var nullableTaskID interface{}
 	if taskID > 0 {
 		nullableTaskID = taskID
 	}
 
-	// пишем в тот же шард кодов, откуда читаем!
-	db := s.getCodesDB()
 	result, err := db.Exec(`
 		INSERT INTO scanner_reads (
 			scanner_id, line_id, task_id, code, raw_data, match_status, read_at

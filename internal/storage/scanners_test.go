@@ -63,7 +63,7 @@ func TestRecordScannerReadDoesNotUpdateTaskCode(t *testing.T) {
 		t.Fatalf("task code status = %q, want printed", status)
 	}
 
-	if _, err := store.db.Exec(`
+	if _, err := store.getCodesDB().Exec(`
 		INSERT INTO scanner_reads (scanner_id, line_id, task_id, code, raw_data, match_status, read_at)
 		VALUES (?, ?, ?, 'NoRead', 'NoRead', 'no_read', ?)`, scannerID, lines[0].ID, taskID, time.Now()); err != nil {
 		t.Fatal(err)

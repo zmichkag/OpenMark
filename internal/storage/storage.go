@@ -24,7 +24,7 @@ const (
 	StorageModeMonolith StorageMode = "monolith"
 
 	TargetMasterSchemaVersion = 6
-	TargetCodesSchemaVersion  = 3 // v3: перенос scanner_reads в шард
+	TargetCodesSchemaVersion  = 4 // v4: журнал подозрений на повтор маркировки
 )
 
 type weightEvent struct {
@@ -103,7 +103,7 @@ func New(baseDir string, mode ...StorageMode) *Store {
 		if err := MigrateMaster(db); err != nil {
 			log.Fatalf("Критическая ошибка миграции Master схемы в Monolith БД: %v", err)
 		}
-		if err := MigrateCodesShard(db); err != nil {
+		if err := migrateMonolithCodes(db); err != nil {
 			log.Fatalf("Критическая ошибка миграции Codes схемы в Monolith БД: %v", err)
 		}
 
@@ -472,7 +472,42 @@ func MigrateCodesShard(db *sql.DB) error {
 	slog.Info("Обновление схемы шарда кодов", "from", currentVersion, "target", TargetCodesSchemaVersion)
 
 	migrations := map[int]string{
-		1: `
+		1: taskCodesSchema,
+		2: addTaskCodeWeight,
+		3: scannerReadsSchema,
+		4: duplicateEventsSchema,
+	}
+
+	for v := currentVersion + 1; v <= TargetCodesSchemaVersion; v++ {
+		sqlStep, ok := migrations[v]
+		if !ok {
+			return fmt.Errorf("отсутствует DDL для шарда кодов версии %d", v)
+		}
+
+		tx, err := db.Begin()
+		if err != nil {
+			return fmt.Errorf("ошибка открытия транзакции миграции шарда v%d: %w", v, err)
+		}
+		defer tx.Rollback()
+
+		if _, err := tx.Exec(sqlStep); err != nil {
+			return fmt.Errorf("сбой применения миграции шарда v%d: %w", v, err)
+		}
+
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d;", v)); err != nil {
+			return fmt.Errorf("сбой фиксации user_version=%d шарда: %w", v, err)
+		}
+
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("ошибка коммита миграции шарда v%d: %w", v, err)
+		}
+		slog.Info("Успешно применена миграция шарда кодов", "version", v)
+	}
+
+	return nil
+}
+
+const taskCodesSchema = `
 		CREATE TABLE IF NOT EXISTS task_codes (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			task_id INTEGER,
@@ -494,59 +529,47 @@ func MigrateCodesShard(db *sql.DB) error {
 
 		CREATE INDEX IF NOT EXISTS idx_task_codes_status 
 			ON task_codes(task_id, status);
-		`,
-		2: `
-		ALTER TABLE task_codes ADD COLUMN weight TEXT DEFAULT '';
-		`,
-		3: `
-		CREATE TABLE IF NOT EXISTS scanner_reads (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			scanner_id INTEGER NOT NULL,
-			line_id INTEGER NOT NULL,
-			task_id INTEGER,
-			task_code_id INTEGER,
-			code TEXT NOT NULL,
-			raw_data BLOB,
-			match_status TEXT DEFAULT 'unmatched',
-			read_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		);
-		CREATE INDEX IF NOT EXISTS idx_scanner_reads_scanner 
-			ON scanner_reads(scanner_id, id DESC);
-		CREATE INDEX IF NOT EXISTS idx_scanner_reads_task_code 
-			ON scanner_reads(task_id, code);
-		CREATE INDEX IF NOT EXISTS idx_scanner_reads_task_id 
-			ON scanner_reads(task_id);
-		`,
+		`
+
+const addTaskCodeWeight = "ALTER TABLE task_codes ADD COLUMN weight TEXT DEFAULT '';"
+
+const scannerReadsSchema = `
+	CREATE TABLE IF NOT EXISTS scanner_reads (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		scanner_id INTEGER NOT NULL,
+		line_id INTEGER NOT NULL,
+		task_id INTEGER,
+		task_code_id INTEGER,
+		code TEXT NOT NULL,
+		raw_data BLOB,
+		match_status TEXT DEFAULT 'unmatched',
+		read_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_scanner_reads_scanner ON scanner_reads(scanner_id, id DESC);
+	CREATE INDEX IF NOT EXISTS idx_scanner_reads_task_code ON scanner_reads(task_id, code);
+	CREATE INDEX IF NOT EXISTS idx_scanner_reads_task_id ON scanner_reads(task_id);
+`
+
+// В единой базе user_version относится к Master-схеме.
+func migrateMonolithCodes(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
 	}
-
-	for v := currentVersion + 1; v <= TargetCodesSchemaVersion; v++ {
-		sqlStep, ok := migrations[v]
-		if !ok {
-			return fmt.Errorf("отсутствует DDL для шарда кодов версии %d", v)
-		}
-
-		tx, err := db.Begin()
-		if err != nil {
-			return fmt.Errorf("ошибка открытия транзакции миграции шарда v%d: %w", v, err)
-		}
-
-		if _, err := tx.Exec(sqlStep); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("сбой применения миграции шарда v%d: %w", v, err)
-		}
-
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d;", v)); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("сбой фиксации user_version=%d шарда: %w", v, err)
-		}
-
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("ошибка коммита миграции шарда v%d: %w", v, err)
-		}
-		slog.Info("Успешно применена миграция шарда кодов", "version", v)
+	defer tx.Rollback()
+	if _, err := tx.Exec(taskCodesSchema + scannerReadsSchema + duplicateEventsSchema); err != nil {
+		return err
 	}
-
-	return nil
+	var hasWeight bool
+	if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM pragma_table_info('task_codes') WHERE name = 'weight')").Scan(&hasWeight); err != nil {
+		return err
+	}
+	if !hasWeight {
+		if _, err := tx.Exec(addTaskCodeWeight); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Close() error {
