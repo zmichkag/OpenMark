@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"rovnoMark/internal/core"
 	"rovnoMark/internal/drivers/scanners"
 	"rovnoMark/internal/models"
 	"strconv"
@@ -40,7 +41,9 @@ func (s *Server) handleScanners(w http.ResponseWriter, r *http.Request) {
 		scanner.ID = int(id)
 		if s.scannerMgr != nil {
 			if scanner.IsActive {
-				s.scannerMgr.AddScanner(scanner, scanners.NewTCPCamera(scanner))
+				s.scannerMgr.AddScanner(scanner, func() core.Scanner {
+					return scanners.NewTCPCamera(scanner, s.scannerMgr.WatchScanTask(scanner))
+				})
 			} else if err := s.scannerMgr.RemoveScanner(scanner.ID); err != nil {
 				sendJSONError(w, http.StatusInternalServerError, "Ошибка остановки сканера: "+err.Error())
 				return

@@ -12,11 +12,14 @@ import (
 
 // ScanEvent описывает событие считывания кода камерой/сканером
 type ScanEvent struct {
-	ScannerID string
-	Code      string
-	RawData   []byte
-	Timestamp time.Time
-	IsNoRead  bool
+	ScannerID     string
+	Code          string
+	RawData       []byte
+	Timestamp     time.Time
+	IsNoRead      bool
+	KI            string
+	Task          storage.ScanTask
+	Discontinuity bool
 }
 
 // ScannerStatus содержит оперативную телеметрию устройства технического зрения
@@ -41,12 +44,18 @@ type Scanner interface {
 
 // ScannerManager управляет пулом подключенных сканеров и обработкой входящих кодов
 type ScannerManager struct {
-	mu       sync.RWMutex
-	store    *storage.Store
-	scanners map[int]Scanner
-	configs  map[int]models.ScannerConfig
-	onScan   ScanHook
-	wg       sync.WaitGroup
+	mu        sync.RWMutex
+	lifecycle sync.Mutex
+	store     *storage.Store
+	scanners  map[int]*scannerSession
+	onScan    ScanHook
+}
+
+type scannerSession struct {
+	scanner  Scanner
+	config   models.ScannerConfig
+	detector *duplicateDetector
+	done     chan struct{}
 }
 
 // ScanVerdict — классифицированный исход считывания для контура верификации (LineGuard).
@@ -66,9 +75,15 @@ type ScanHook func(cfg models.ScannerConfig, event ScanEvent, read *models.Scann
 func NewScannerManager(store *storage.Store) *ScannerManager {
 	return &ScannerManager{
 		store:    store,
-		scanners: make(map[int]Scanner),
-		configs:  make(map[int]models.ScannerConfig),
+		scanners: make(map[int]*scannerSession),
 	}
+}
+
+func (manager *ScannerManager) WatchScanTask(config models.ScannerConfig) func(time.Time) storage.ScanTask {
+	if _, enabled := config.FreeRunDuplicates(); enabled {
+		return manager.store.WatchScanTask(config.LineID)
+	}
+	return nil
 }
 
 // SetScanHook регистрирует обработчик событий сканирования (например, LineGuard).
@@ -89,40 +104,63 @@ func (manager *ScannerManager) emitHook(cfg models.ScannerConfig, event ScanEven
 }
 
 // AddScanner регистрирует сканер и запускает чтение его потока событий
-func (manager *ScannerManager) AddScanner(config models.ScannerConfig, scanner Scanner) {
-	manager.mu.Lock()
-	if previous, exists := manager.scanners[config.ID]; exists && previous != nil {
-		_ = previous.Close()
+func (manager *ScannerManager) AddScanner(config models.ScannerConfig, open func() Scanner) {
+	manager.lifecycle.Lock()
+	defer manager.lifecycle.Unlock()
+	manager.mu.RLock()
+	previous := manager.scanners[config.ID]
+	manager.mu.RUnlock()
+	if previous != nil {
+		_ = previous.scanner.Close()
+		<-previous.done
 	}
-	manager.scanners[config.ID] = scanner
-	manager.configs[config.ID] = config
+	session := &scannerSession{scanner: open(), config: config, done: make(chan struct{})}
+	if _, enabled := config.FreeRunDuplicates(); enabled {
+		session.detector = &duplicateDetector{}
+		if previous != nil && previous.detector != nil {
+			old := previous.config
+			if old.LineID == config.LineID && old.DriverType == config.DriverType &&
+				old.Address == config.Address && old.Port == config.Port {
+				session.detector = previous.detector
+				session.detector.resetContinuity()
+			}
+		}
+	}
+	manager.mu.Lock()
+	manager.scanners[config.ID] = session
 	manager.mu.Unlock()
-
-	manager.wg.Add(1)
-	go manager.consume(config, scanner)
+	go manager.consume(session)
 }
 
 // RemoveScanner останавливает драйвер и удаляет сканер из активного пула.
 func (manager *ScannerManager) RemoveScanner(scannerID int) error {
+	manager.lifecycle.Lock()
+	defer manager.lifecycle.Unlock()
 	manager.mu.Lock()
-	scanner := manager.scanners[scannerID]
+	session := manager.scanners[scannerID]
 	delete(manager.scanners, scannerID)
-	delete(manager.configs, scannerID)
 	manager.mu.Unlock()
-
-	if scanner == nil {
+	if session == nil {
 		return nil
 	}
-	return scanner.Close()
+	err := session.scanner.Close()
+	<-session.done
+	return err
 }
 
 // consume вычитывает события из канала сканера, фиксирует в БД с учётом trigger_mode
 // и передаёт вердикт в контур верификации.
-func (manager *ScannerManager) consume(config models.ScannerConfig, scanner Scanner) {
-	defer manager.wg.Done()
+func (manager *ScannerManager) consume(session *scannerSession) {
+	defer close(session.done)
+	config := session.config
 	triggerMode := config.GetTriggerMode()
+	settings, _ := config.FreeRunDuplicates()
 
-	for event := range scanner.Events() {
+	for event := range session.scanner.Events() {
+		if session.detector != nil {
+			manager.processStreamFrame(config, session.detector, event, settings.MinNoReads)
+			continue
+		}
 		if event.IsNoRead {
 			// В режиме FreeRun пустые кадры между пачками не пишем в БД и не считаем браком.
 			if triggerMode == models.TriggerModeFreeRun {
@@ -172,8 +210,8 @@ func (manager *ScannerManager) StartPoller(ctx context.Context) {
 func (manager *ScannerManager) GetDashboardData() map[int]ScannerStatus {
 	manager.mu.RLock()
 	scanners := make(map[int]Scanner, len(manager.scanners))
-	for id, scanner := range manager.scanners {
-		scanners[id] = scanner
+	for id, session := range manager.scanners {
+		scanners[id] = session.scanner
 	}
 	manager.mu.RUnlock()
 
@@ -191,20 +229,24 @@ func (manager *ScannerManager) GetDashboardData() map[int]ScannerStatus {
 
 // Close корректно останавливает все драйверы камер и ждет завершения горутин
 func (manager *ScannerManager) Close() error {
+	manager.lifecycle.Lock()
+	defer manager.lifecycle.Unlock()
 	manager.mu.RLock()
-	scanners := make([]Scanner, 0, len(manager.scanners))
-	for _, scanner := range manager.scanners {
-		scanners = append(scanners, scanner)
+	sessions := make([]*scannerSession, 0, len(manager.scanners))
+	for _, session := range manager.scanners {
+		sessions = append(sessions, session)
 	}
 	manager.mu.RUnlock()
 
 	var firstErr error
-	for _, scanner := range scanners {
-		if err := scanner.Close(); err != nil && firstErr == nil {
+	for _, session := range sessions {
+		if err := session.scanner.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
-	manager.wg.Wait()
+	for _, session := range sessions {
+		<-session.done
+	}
 	if firstErr != nil {
 		return fmt.Errorf("ошибка остановки сканеров: %w", firstErr)
 	}

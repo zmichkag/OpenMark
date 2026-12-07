@@ -42,6 +42,8 @@ type Store struct {
 	codesDB     *sql.DB      // Активный дескриптор шарда кодов (в monolith указывает на s.db)
 	curMonth    string
 	dataDir     string
+	scanTaskMu  sync.RWMutex
+	scanTasks   map[int]ScanTask
 	weightQueue chan weightEvent
 	closed      bool
 	closeMu     sync.Mutex
@@ -882,6 +884,8 @@ func (s *Store) GetCodePassport(code string) (map[string]interface{}, error) {
 }
 
 func (s *Store) CreateTask(lineID int, template, dynamicField, staticJSON string, rndText string) (int64, error) {
+	s.scanTaskMu.Lock()
+	defer s.scanTaskMu.Unlock()
 	res, err := s.db.Exec(`
 		INSERT INTO tasks (line_id, template_name, dynamic_field_name, static_fields_json, rnd_text, status) 
 		VALUES (?, ?, ?, ?, ?, 'ready')`,
@@ -889,6 +893,7 @@ func (s *Store) CreateTask(lineID int, template, dynamicField, staticJSON string
 	if err != nil {
 		return 0, err
 	}
+	s.refreshScanTaskLocked(lineID)
 	return res.LastInsertId()
 }
 
@@ -1076,7 +1081,20 @@ func (s *Store) GetAssignments() ([]map[string]interface{}, error) {
 }
 
 func (s *Store) SetTaskStatus(taskID int, status models.TaskState) error {
+	s.scanTaskMu.Lock()
+	defer s.scanTaskMu.Unlock()
 	_, err := s.db.Exec(`UPDATE tasks SET status = ? WHERE id = ?`, status, taskID)
+	if err == nil && len(s.scanTasks) > 0 {
+		lineID, lookupErr := s.GetLineIDByTask(taskID)
+		switch {
+		case lookupErr == nil:
+			s.refreshScanTaskLocked(lineID)
+		case !errors.Is(lookupErr, sql.ErrNoRows):
+			for lineID := range s.scanTasks {
+				s.refreshScanTaskLocked(lineID)
+			}
+		}
+	}
 	return err
 }
 

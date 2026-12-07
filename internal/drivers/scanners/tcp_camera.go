@@ -11,6 +11,7 @@ import (
 	"rovnoMark/internal/core"
 	"rovnoMark/internal/core/marking"
 	"rovnoMark/internal/models"
+	"rovnoMark/internal/storage"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +34,7 @@ type TCPDriver struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 	once   sync.Once
+	task   func(time.Time) storage.ScanTask
 
 	mu              sync.RWMutex
 	status          core.ScannerStatus
@@ -41,13 +43,14 @@ type TCPDriver struct {
 	lastEmittedAt   time.Time
 }
 
-func NewTCPCamera(config models.ScannerConfig) *TCPDriver {
+func NewTCPCamera(config models.ScannerConfig, task func(time.Time) storage.ScanTask) *TCPDriver {
 	ctx, cancel := context.WithCancel(context.Background())
 	driver := &TCPDriver{
 		config: config,
 		events: make(chan core.ScanEvent, 256),
 		ctx:    ctx,
 		cancel: cancel,
+		task:   task,
 	}
 	driver.wg.Add(1)
 	go driver.run()
@@ -86,11 +89,26 @@ func (driver *TCPDriver) run() {
 }
 
 func (driver *TCPDriver) readConnection(conn net.Conn) error {
-	reader := bufio.NewReaderSize(conn, 64*1024)
+	var source io.Reader = conn
+	var stream *cameraStream
+	if driver.task != nil {
+		driver.emit(core.ScanEvent{Discontinuity: true})
+		stream = &cameraStream{Reader: conn, task: driver.task}
+		source = stream
+	}
+	reader := bufio.NewReaderSize(source, 64*1024)
 	for {
+		if stream != nil {
+			stream.frameTask = stream.lastTask
+			stream.started = reader.Buffered() > 0
+		}
 		raw, err := reader.ReadBytes('\n')
 		if len(raw) > 0 {
-			driver.handleFrame(raw)
+			if stream == nil {
+				driver.handleFrame(raw)
+			} else {
+				driver.handleReceivedFrame(raw, stream.at, stream.frameTask, err != nil)
+			}
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
@@ -101,8 +119,36 @@ func (driver *TCPDriver) readConnection(conn net.Conn) error {
 	}
 }
 
+// cameraStream сохраняет время и задание блока TCP до разбора и очереди кадров.
+type cameraStream struct {
+	io.Reader
+	task      func(time.Time) storage.ScanTask
+	at        time.Time
+	lastTask  storage.ScanTask
+	frameTask storage.ScanTask
+	started   bool
+}
+
+func (stream *cameraStream) Read(p []byte) (int, error) {
+	n, err := stream.Reader.Read(p)
+	if n > 0 {
+		stream.at = time.Now()
+		stream.lastTask = stream.task(stream.at)
+		if !stream.started {
+			stream.frameTask = stream.lastTask
+			stream.started = true
+		} else if stream.frameTask != stream.lastTask {
+			stream.frameTask = storage.ScanTask{}
+		}
+	}
+	return n, err
+}
+
 func (driver *TCPDriver) handleFrame(raw []byte) {
-	now := time.Now()
+	driver.handleReceivedFrame(raw, time.Now(), storage.ScanTask{}, false)
+}
+
+func (driver *TCPDriver) handleReceivedFrame(raw []byte, now time.Time, task storage.ScanTask, incomplete bool) {
 	text := strings.TrimSpace(string(raw))
 	payload := text
 	if match := regionFramePattern.FindStringSubmatch(text); match != nil {
@@ -115,6 +161,9 @@ func (driver *TCPDriver) handleFrame(raw []byte) {
 	driver.status.LastHeartbeat = now
 	if payload == "" {
 		driver.mu.Unlock()
+		if driver.task != nil {
+			driver.emit(core.ScanEvent{Timestamp: now, Task: task})
+		}
 		return
 	}
 	if isNoRead {
@@ -125,12 +174,10 @@ func (driver *TCPDriver) handleFrame(raw []byte) {
 			Code:      payload,
 			RawData:   []byte(payload),
 			Timestamp: now,
-			IsNoRead:  true,
+			IsNoRead:  driver.task == nil || !incomplete,
+			Task:      task,
 		}
-		select {
-		case driver.events <- event:
-		case <-driver.ctx.Done():
-		}
+		driver.emit(event)
 		return
 	}
 
@@ -138,6 +185,23 @@ func (driver *TCPDriver) handleFrame(raw []byte) {
 	driver.status.GoodScans++
 	driver.status.LastCode = code
 	driver.status.LastReadAt = now
+	if driver.task != nil {
+		driver.mu.Unlock()
+		event := core.ScanEvent{
+			ScannerID: strconv.Itoa(driver.config.ID),
+			RawData:   []byte(payload),
+			Timestamp: now,
+			Task:      task,
+		}
+		if !incomplete {
+			if parsed, err := marking.ParseCameraGS1(cameraGS1(payload)); err == nil {
+				event.Code = parsed.ToDBFormat()
+				event.KI = parsed.IdentificationCode()
+			}
+		}
+		driver.emit(event)
+		return
+	}
 	duplicate := code == driver.lastEmittedCode && now.Sub(driver.lastEmittedAt) < duplicateWindow
 	if !duplicate {
 		driver.lastEmittedCode = code
@@ -154,6 +218,10 @@ func (driver *TCPDriver) handleFrame(raw []byte) {
 		RawData:   []byte(payload),
 		Timestamp: now,
 	}
+	driver.emit(event)
+}
+
+func (driver *TCPDriver) emit(event core.ScanEvent) {
 	select {
 	case driver.events <- event:
 	case <-driver.ctx.Done():
@@ -161,6 +229,14 @@ func (driver *TCPDriver) handleFrame(raw []byte) {
 }
 
 func normalizeScannedCode(value string) string {
+	value = cameraGS1(value)
+	if parsed, err := marking.ParseAndValidateShortGS1(value); err == nil {
+		return parsed.ToDBFormat()
+	}
+	return value
+}
+
+func cameraGS1(value string) string {
 	value = strings.TrimSpace(value)
 	value = strings.TrimPrefix(value, "]d2")
 	value = strings.ReplaceAll(value, marking.ASCII_GS, "<GS>")
@@ -174,9 +250,6 @@ func normalizeScannedCode(value string) string {
 		value = strings.Replace(value, "(93)", "<GS>93", 1)
 	}
 
-	if parsed, err := marking.ParseAndValidateShortGS1(value); err == nil {
-		return parsed.ToDBFormat()
-	}
 	return value
 }
 

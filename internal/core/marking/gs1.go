@@ -91,6 +91,15 @@ func NormalizeToCanonical(raw string) string {
 }
 
 func ParseAndValidateShortGS1(raw string) (*ShortDataMatrix, error) {
+	return parseShortGS1(raw, true)
+}
+
+// ParseCameraGS1 проверяет явно размеченный КИ камеры по полным AI.
+func ParseCameraGS1(raw string) (*ShortDataMatrix, error) {
+	return parseShortGS1(raw, false)
+}
+
+func parseShortGS1(raw string, applyImportGuard bool) (*ShortDataMatrix, error) {
 	// Сначала пропускаем через нормализатор: чистим стартовый мусор и приводим разделители к <GS>
 	work := NormalizeToCanonical(raw)
 	if len(work) == 0 {
@@ -106,7 +115,7 @@ func ParseAndValidateShortGS1(raw string) (*ShortDataMatrix, error) {
 	work = work[2:]
 
 	// ЗАЩИТА ОТ 1С: Если на 13-й позиции стоит "21", значит GTIN 13-значный (обрезан)
-	if len(work) >= 15 && work[13:15] == "21" {
+	if applyImportGuard && len(work) >= 15 && work[13:15] == "21" {
 		return nil, ErrMissingAI01
 	}
 
@@ -179,7 +188,11 @@ func ParseAndValidateShortGS1(raw string) (*ShortDataMatrix, error) {
 
 // ToDBFormat возвращает канонический формат для записи в SQLite: 01...21...<GS>93...
 func (m *ShortDataMatrix) ToDBFormat() string {
-	return fmt.Sprintf("01%s21%s%s<GS>93%s", m.GTIN, m.CountryCode, m.Serial, m.CryptoTail)
+	return m.IdentificationCode() + "<GS>93" + m.CryptoTail
+}
+
+func (m *ShortDataMatrix) IdentificationCode() string {
+	return "01" + m.GTIN + "21" + m.CountryCode + m.Serial
 }
 
 // ToVideojetFormat возвращает готовую строку под Videojet CLARiTY (разделитель ~d029, стартовый ~1)

@@ -149,7 +149,9 @@ func runApp(ctx context.Context, port int, dataDir string, mode storage.StorageM
 			}
 			switch cfg.DriverType {
 			case "tcp_camera":
-				scannerMgr.AddScanner(cfg, scannerdrivers.NewTCPCamera(cfg))
+				scannerMgr.AddScanner(cfg, func() core.Scanner {
+					return scannerdrivers.NewTCPCamera(cfg, scannerMgr.WatchScanTask(cfg))
+				})
 			default:
 				slog.Warn("Неизвестный тип драйвера сканера", "type", cfg.DriverType, "id", cfg.ID)
 			}
