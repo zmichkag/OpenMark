@@ -423,6 +423,19 @@
         <div class="field"><label>Порт:</label><input type="number" id="s_port" value="3000"></div>
     </div>
     <div class="field" id="s_target_field"><label>Целевой принтер (для привязки брака):</label><select id="s_target_device"></select></div>
+    <div class="field">
+        <label for="s_trigger_mode">Режим обработки камеры</label>
+        <select id="s_trigger_mode" onchange="toggleDuplicateSettings()">
+            <option value="freerun">Потоковый (freerun)</option>
+            <option value="hardware">Аппаратный триггер (hardware)</option>
+        </select>
+    </div>
+    <div class="field">
+        <label><input type="checkbox" id="s_duplicate_enabled" onchange="toggleDuplicateSettings()" style="width:auto;"> Искать повторы КИ в потоке</label>
+        <label for="s_duplicate_noreads">Минимум NoRead подряд</label>
+        <input type="number" id="s_duplicate_noreads" value="3" min="1" step="1" required>
+        <small>Перед включением подтвердите потоковый режим на камере и передачу NoRead.</small>
+    </div>
     <div class="field"><label><input type="checkbox" id="s_active" checked style="width:auto;"> Активен</label></div>
     <div style="display: flex; gap: 10px; margin-top: 15px;">
         <button class="btn" style="flex:1; background: var(--success);" onclick="submitScannerModal()">СОХРАНИТЬ</button>
@@ -448,6 +461,20 @@
         <button class="btn" onclick="closeScannerHistory()">ЗАКРЫТЬ</button>
     </div>
     <div id="scanner_history_content" style="margin-top:15px;"></div>
+</dialog>
+
+<dialog id="scanner_duplicates_dialog">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:15px;">
+        <h3 id="scanner_duplicates_title" style="margin:0;">Подозрения на дубль</h3>
+        <form method="dialog"><button class="btn">ЗАКРЫТЬ</button></form>
+    </div>
+    <form id="scanner_duplicates_filter" style="display:flex; flex-wrap:wrap; align-items:end; gap:10px; margin-top:15px;">
+        <div class="field"><label for="duplicate_month">Месяц (пусто — текущий файл)</label><input id="duplicate_month" type="month"></div>
+        <div class="field"><label for="duplicate_task">Задание</label><input id="duplicate_task" type="number" min="1" step="1"></div>
+        <div class="field"><label for="duplicate_ki">Точный КИ (AI 01 и 21)</label><input id="duplicate_ki" type="text"></div>
+        <button class="btn" type="submit">ПОКАЗАТЬ</button>
+    </form>
+    <div id="scanner_duplicates_content" aria-live="polite" style="margin-top:15px;"></div>
 </dialog>
 
 <script>
@@ -757,6 +784,9 @@
                                     <button class="btn" style="padding:1px 6px; font-size:0.7rem; background:#222; border-color:#444;" onclick="showScannerReads(${scanner.id}, '${scannerNameEscaped}')">
                                         ИСТОРИЯ
                                     </button>
+                                    <button class="btn" style="padding:1px 6px; font-size:0.7rem;" onclick="showScannerDuplicates(${scanner.id})">
+                                        ПОДОЗРЕНИЯ
+                                    </button>
                                 </div>
                             </div>
                             <div style="font-size:0.75rem; color:#aaa;">Хост: <b>${scanner.address}:${scanner.port || '-'}</b> (${scannerRoleLabel(scanner.role)})</div>
@@ -1058,8 +1088,12 @@
                         <b>📷 ${s.name}</b>
                         <span style="font-size:0.75rem; background:#2a2a2a; padding:2px 6px; border-radius:4px; margin-left:6px; color:#a78bfa;">${scannerRoleLabel(s.role)}</span>
                         <div style="font-size:0.8rem; color:#aaa; margin-top:2px;">${s.address}:${s.port || '-'}</div>
+                        <div style="font-size:0.8rem; color:#aaa;">${scannerModeSummary(s)}</div>
                     </div>
-                    <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="openScannerModal(${s.id})">ИЗМЕНИТЬ</button>
+                    <div>
+                        <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="showScannerDuplicates(${s.id})">ПОДОЗРЕНИЯ</button>
+                        <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="openScannerModal(${s.id})">ИЗМЕНИТЬ</button>
+                    </div>
                 </div>
             `).join('') : '<div style="color:#666; font-size:0.85rem; padding:5px;">Нет привязанных камер</div>';
 
@@ -1268,9 +1302,39 @@
         loadSettingsData();
     }
 
+    function scannerSettings(scanner) {
+        try {
+            const settings = JSON.parse(scanner?.settings_json || '{}');
+            return settings && typeof settings === 'object' && !Array.isArray(settings) ? settings : {};
+        } catch {
+            return {};
+        }
+    }
+
+    function scannerMode(settings) {
+        return String(settings.trigger_mode || '').trim().toLowerCase() === 'hardware' ? 'hardware' : 'freerun';
+    }
+
+    function scannerNoReads(settings) {
+        const n = settings.duplicate_min_noreads;
+        return Number.isSafeInteger(n) && n >= 1 ? n : 3;
+    }
+
+    function scannerModeSummary(scanner) {
+        const settings = scannerSettings(scanner);
+        if (scannerMode(settings) === 'hardware') return 'Аппаратный триггер';
+        return settings.duplicate_detection_enabled === true
+            ? `Потоковый · поиск повторов включён (N = ${scannerNoReads(settings)})`
+            : 'Потоковый · поиск повторов выключен';
+    }
+
     function openScannerModal(id = null, defaultLineId = null) {
         const modal = document.getElementById('scanner_modal');
         document.getElementById('s_id').value = id || '';
+        const settings = scannerSettings(window.scannersMap[id]);
+        document.getElementById('s_trigger_mode').value = scannerMode(settings);
+        document.getElementById('s_duplicate_enabled').checked = settings.duplicate_detection_enabled === true;
+        document.getElementById('s_duplicate_noreads').value = scannerNoReads(settings);
 
         if (id && window.scannersMap[id]) {
             const s = window.scannersMap[id];
@@ -1294,12 +1358,23 @@
         }
 
         toggleScannerTarget();
+        toggleDuplicateSettings();
         modal.showModal();
     }
 
     async function submitScannerModal() {
+        const id = parseInt(document.getElementById('s_id').value) || 0;
+        const settings = scannerSettings(window.scannersMap[id]);
+        const threshold = document.getElementById('s_duplicate_noreads');
+        if (!Number.isSafeInteger(threshold.valueAsNumber) || threshold.valueAsNumber < 1) {
+            alert('Укажите целое число NoRead не меньше 1.');
+            return;
+        }
+        settings.trigger_mode = document.getElementById('s_trigger_mode').value;
+        settings.duplicate_detection_enabled = document.getElementById('s_duplicate_enabled').checked;
+        settings.duplicate_min_noreads = threshold.valueAsNumber;
         const body = {
-            id: parseInt(document.getElementById('s_id').value) || 0,
+            id,
             line_id: parseInt(document.getElementById('s_line').value),
             name: document.getElementById('s_name').value.trim(),
             driver_type: 'tcp_camera',
@@ -1307,6 +1382,7 @@
             port: parseInt(document.getElementById('s_port').value) || 0,
             role: document.getElementById('s_role').value,
             target_device_id: parseInt(document.getElementById('s_target_device').value) || null,
+            settings_json: JSON.stringify(settings),
             is_active: document.getElementById('s_active').checked
         };
 
@@ -1322,6 +1398,12 @@
         } else {
             alert('Ошибка: ' + await res.text());
         }
+    }
+
+    function toggleDuplicateSettings() {
+        const checkbox = document.getElementById('s_duplicate_enabled');
+        checkbox.disabled = document.getElementById('s_trigger_mode').value === 'hardware';
+        document.getElementById('s_duplicate_noreads').disabled = checkbox.disabled;
     }
 
     function toggleScannerTarget() {
@@ -1375,6 +1457,68 @@
             </table>`;
         } catch (e) {
             content.innerHTML = `<div style="color:var(--danger);">Ошибка загрузки: ${e.message}</div>`;
+        }
+    }
+
+    const duplicatesFilter = document.getElementById('scanner_duplicates_filter');
+    let duplicatesRequest;
+    duplicatesFilter.addEventListener('submit', event => {
+        event.preventDefault();
+        loadScannerDuplicates();
+    });
+
+    function showScannerDuplicates(scannerId) {
+        const dialog = document.getElementById('scanner_duplicates_dialog');
+        const scanner = window.scannersMap[scannerId];
+        document.getElementById('scanner_duplicates_title').textContent =
+            `Подозрения на дубль — ${scanner?.name || 'сканер #' + scannerId}`;
+        duplicatesFilter.reset();
+        duplicatesFilter.dataset.scannerId = scannerId;
+        dialog.showModal();
+        loadScannerDuplicates();
+    }
+
+    async function loadScannerDuplicates() {
+        duplicatesRequest?.abort();
+        const controller = new AbortController();
+        duplicatesRequest = controller;
+        const query = new URLSearchParams({
+            scanner_id: duplicatesFilter.dataset.scannerId,
+            task_id: document.getElementById('duplicate_task').value,
+            month: document.getElementById('duplicate_month').value,
+            ki: document.getElementById('duplicate_ki').value.trim()
+        });
+        const content = document.getElementById('scanner_duplicates_content');
+        content.textContent = 'Загрузка…';
+        try {
+            const res = await fetch('/api/scanners/duplicates?' + query, { signal: controller.signal });
+            if (!res.ok) throw new Error(await res.text());
+            const journal = await res.json();
+            if (controller.signal.aborted) return;
+            if (!journal.available) {
+                content.textContent = `Журнал недоступен для файла ${journal.shard}.`;
+                return;
+            }
+            const count = `Подозрений: ${journal.total} · ${esc(journal.shard)}`;
+            if (!journal.events.length) {
+                content.innerHTML = count;
+                return;
+            }
+            content.innerHTML = `<div>${count} · показано ${journal.events.length}</div>
+                <table style="margin-bottom:0;">
+                    <thead><tr><th>Повтор</th><th>Первое чтение</th><th>КИ</th><th>Задание</th><th>Основание</th></tr></thead>
+                    <tbody>${journal.events.map(event => `<tr>
+                        <td>${esc(formatScannerTime(event.repeat_read_at))}</td>
+                        <td>${esc(formatScannerTime(event.first_read_at))}</td>
+                        <td class="scanner-code">${esc(event.ki)}</td>
+                        <td>${esc(String(event.task_id))}</td>
+                        <td>${event.reason === 'consecutive_noreads'
+                            ? `NoRead подряд: ${event.noread_count}, порог ${event.min_noreads}`
+                            : `Другой КИ: ${esc(event.other_ki)}`}</td>
+                    </tr>`).join('')}</tbody>
+                </table>`;
+        } catch (error) {
+            if (!controller.signal.aborted) content.textContent = 'Ошибка загрузки: ' + error.message;
         }
     }
 

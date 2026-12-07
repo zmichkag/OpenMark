@@ -6,7 +6,9 @@ import (
 	"rovnoMark/internal/core"
 	"rovnoMark/internal/drivers/scanners"
 	"rovnoMark/internal/models"
+	"rovnoMark/internal/storage"
 	"strconv"
+	"time"
 )
 
 func (s *Server) handleScanners(w http.ResponseWriter, r *http.Request) {
@@ -76,4 +78,41 @@ func (s *Server) handleScannerReads(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sendJSON(w, http.StatusOK, reads)
+}
+
+func (s *Server) handleScannerDuplicates(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		sendJSONError(w, http.StatusMethodNotAllowed, "Метод не поддерживается")
+		return
+	}
+	query := r.URL.Query()
+	scannerID, err := strconv.Atoi(query.Get("scanner_id"))
+	if err != nil || scannerID <= 0 {
+		sendJSONError(w, http.StatusBadRequest, "Некорректный scanner_id")
+		return
+	}
+	var taskID int
+	if raw := query.Get("task_id"); raw != "" {
+		taskID, err = strconv.Atoi(raw)
+		if err != nil || taskID <= 0 {
+			sendJSONError(w, http.StatusBadRequest, "Некорректный task_id")
+			return
+		}
+	}
+	month := query.Get("month")
+	if month != "" {
+		if _, err := time.Parse("2006-01", month); err != nil {
+			sendJSONError(w, http.StatusBadRequest, "Месяц должен быть в формате YYYY-MM")
+			return
+		}
+	}
+	limit, _ := strconv.Atoi(query.Get("limit"))
+	journal, err := s.store.GetDuplicateJournal(r.Context(), storage.DuplicateFilter{
+		ScannerID: scannerID, TaskID: taskID, Month: month, KI: query.Get("ki"), Limit: limit,
+	})
+	if err != nil {
+		sendJSONError(w, http.StatusInternalServerError, "Ошибка чтения журнала подозрений: "+err.Error())
+		return
+	}
+	sendJSON(w, http.StatusOK, journal)
 }

@@ -38,6 +38,7 @@ func (s *Server) InitRoutes() http.Handler {
 	// 5. Сканеры
 	mux.HandleFunc("/api/scanners", s.handleScanners)
 	mux.HandleFunc("/api/scanners/reads", s.handleScannerReads)
+	mux.HandleFunc("/api/scanners/duplicates", s.handleScannerDuplicates)
 
 	// 5. Встраиваемый Frontend
 	if s.uiFS != nil {
