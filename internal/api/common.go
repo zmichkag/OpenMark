@@ -6,14 +6,16 @@ import (
 	"net/http"
 	"rovnoMark/internal/core"
 	"rovnoMark/internal/storage"
+	"sync"
 )
 
 type Server struct {
-	store         *storage.Store
-	manager       *core.PrinterManager
-	scannerMgr    *core.ScannerManager // Добавлено поле
-	taskProcessor *core.TaskProcessor
-	validateGS1   bool
+	store          *storage.Store
+	manager        *core.PrinterManager
+	scannerMgr     *core.ScannerManager // Добавлено поле
+	taskProcessor  *core.TaskProcessor
+	validateGS1    bool
+	lineSettingsMu sync.Mutex // Сериализует изменение настроек с созданием и активацией задач.
 
 	uiFS    fs.FS
 	ui2FS   fs.FS

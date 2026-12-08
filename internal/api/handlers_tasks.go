@@ -51,26 +51,9 @@ func (s *Server) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	activeID, err := s.store.GetActiveTaskByLine(lineID)
-	if err != nil {
-		sendJSONError(w, http.StatusInternalServerError, "Ошибка проверки занятости линии")
-		return
-	}
-	if activeID != 0 {
-		sendJSONError(w, http.StatusConflict, fmt.Sprintf("Линия %d уже занята задачей %d. Сначала остановите её.", lineID, activeID))
-		return
-	}
-
-	printersInLine, err := s.store.GetPrintersByLine(lineID)
-	if err != nil || len(printersInLine) == 0 {
-		sendJSONError(w, http.StatusNotFound, "Линия пуста или не найдена")
-		return
-	}
-
 	staticBytes, _ := json.Marshal(req.StaticFields)
-	taskID, err := s.store.CreateTask(lineID, req.TemplateName, req.DynamicFieldName, string(staticBytes), req.RndText)
-	if err != nil {
-		sendJSONError(w, http.StatusInternalServerError, "Ошибка БД при создании задачи: "+err.Error())
+	taskID, printersInLine, ok := s.reserveTaskForLine(w, lineID, req.TemplateName, req.DynamicFieldName, string(staticBytes), req.RndText)
+	if !ok {
 		return
 	}
 
@@ -145,13 +128,39 @@ func (s *Server) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 		_ = s.store.SaveEventLog(&lineID, &pCfg.ID, "info", fmt.Sprintf("СТАРТ ЗАДАЧИ #%d: одометр %s = %d", taskID, pCfg.Name, totalPrints))
 	}
 
-	_ = s.store.SetTaskStatus(int(taskID), models.TaskStateActive)
+	s.activateTask(int(taskID))
 
 	sendJSON(w, http.StatusOK, map[string]interface{}{
 		"status":   "ready",
 		"task_id":  taskID,
 		"rnd_text": req.RndText,
 	})
+}
+
+func (s *Server) reserveTaskForLine(w http.ResponseWriter, lineID int, template, dynamicField, staticJSON, rndText string) (int64, []models.PrinterConfig, bool) {
+	s.lineSettingsMu.Lock()
+	defer s.lineSettingsMu.Unlock()
+
+	activeID, err := s.store.GetActiveTaskByLine(lineID)
+	if err != nil {
+		sendJSONError(w, http.StatusInternalServerError, "Ошибка проверки занятости линии")
+		return 0, nil, false
+	}
+	if activeID != 0 {
+		sendJSONError(w, http.StatusConflict, fmt.Sprintf("Линия %d уже занята задачей %d. Сначала остановите её.", lineID, activeID))
+		return 0, nil, false
+	}
+	printers, err := s.store.GetPrintersByLine(lineID)
+	if err != nil || len(printers) == 0 {
+		sendJSONError(w, http.StatusNotFound, "Линия пуста или не найдена")
+		return 0, nil, false
+	}
+	taskID, err := s.store.CreateTask(lineID, template, dynamicField, staticJSON, rndText)
+	if err != nil {
+		sendJSONError(w, http.StatusInternalServerError, "Ошибка БД при создании задачи: "+err.Error())
+		return 0, nil, false
+	}
+	return taskID, printers, true
 }
 
 func (s *Server) handleTaskAppend(w http.ResponseWriter, r *http.Request) {
@@ -222,7 +231,7 @@ func (s *Server) handleTaskAppend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_ = s.store.SetTaskStatus(taskID, models.TaskStateActive)
+	s.activateTask(taskID)
 
 	lineID, err := s.store.GetLineIDByTask(taskID)
 	if err == nil {

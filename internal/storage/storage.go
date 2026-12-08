@@ -651,6 +651,35 @@ func (s *Store) AssignPrinterToLine(lineID, printerID int, role string) error {
 	return err
 }
 
+func (s *Store) MovePrinterToLine(lineID, printerID int, role string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := replacePrinterAssignment(tx, printerID, lineID, role); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func replacePrinterAssignment(tx *sql.Tx, printerID, lineID int, role string) error {
+	if err := deletePrinterAssignments(tx, printerID); err != nil || lineID == 0 {
+		return err
+	}
+	result, err := tx.Exec(`
+		INSERT INTO line_printers (line_id, printer_id, role)
+		SELECT id, ?, ? FROM lines WHERE id = ? AND is_deleted = 0`, printerID, role, lineID)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return fmt.Errorf("линия №%d не найдена", lineID)
+	}
+	return err
+}
+
 func (s *Store) UnassignPrinter(printerID int) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -1012,20 +1041,23 @@ func (s *Store) SavePrinter(p models.PrinterConfig) (int64, error) {
 	return savePrinter(s.db, p)
 }
 
-// SaveUnassignedPrinter сохраняет настройки, выключает принтер и снимает привязку вместе.
-func (s *Store) SaveUnassignedPrinter(p models.PrinterConfig) (int64, error) {
+// SavePrinterWithAssignment сохраняет настройки и заменяет привязку одной транзакцией.
+// Нулевая линия снимает привязку и выключает принтер.
+func (s *Store) SavePrinterWithAssignment(p models.PrinterConfig, lineID int) (int64, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
 
-	p.IsActive = false
+	if lineID == 0 {
+		p.IsActive = false
+	}
 	id, err := savePrinter(tx, p)
 	if err != nil {
 		return 0, err
 	}
-	if err := deletePrinterAssignments(tx, int(id)); err != nil {
+	if err := replacePrinterAssignment(tx, int(id), lineID, p.Role); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit()
@@ -1067,6 +1099,17 @@ func (s *Store) SaveLine(l models.LineConfig) error {
 		id = nil
 	}
 	_, err := s.db.Exec(query, id, l.Name, l.Description, l.IsActive)
+	return err
+}
+
+func (s *Store) GetLineActivity(lineID int) (bool, error) {
+	var active bool
+	err := s.db.QueryRow("SELECT COALESCE(is_active, 0) FROM lines WHERE id = ?", lineID).Scan(&active)
+	return active, err
+}
+
+func (s *Store) SaveLineMetadata(l models.LineConfig) error {
+	_, err := s.db.Exec("UPDATE lines SET name = ?, description = ? WHERE id = ?", l.Name, l.Description, l.ID)
 	return err
 }
 
@@ -1131,6 +1174,23 @@ func (s *Store) GetPrinterLineMap() (map[int]int, error) {
 		return nil, err
 	}
 	return m, nil
+}
+
+func (s *Store) GetPrinterLineIDs(printerID int) ([]int, error) {
+	rows, err := s.db.Query("SELECT line_id FROM line_printers WHERE printer_id = ? ORDER BY line_id", printerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var lineIDs []int
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		lineIDs = append(lineIDs, id)
+	}
+	return lineIDs, rows.Err()
 }
 
 func (s *Store) GetAssignments() ([]map[string]interface{}, error) {

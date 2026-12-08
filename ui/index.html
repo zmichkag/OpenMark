@@ -292,6 +292,9 @@
         </div>
     </div>
 
+    <p style="color:var(--text-muted); font-size:0.85rem;">
+        Перед перенастройкой дождитесь ответа STOP. Если STOP сообщил об ошибке, сначала проверьте очередь принтера.
+    </p>
     <div id="settings-lines-tree" style="display: flex; flex-direction: column; gap: 15px;">
         <div style="color: var(--text-muted);">Загрузка конфигурации...</div>
     </div>
@@ -311,6 +314,7 @@
     <input type="hidden" id="l_id">
     <div class="field"><label>Название линии:</label><input type="text" id="l_name" placeholder="например, Линия нарезки 1"></div>
     <div class="field"><label>Описание / Участок:</label><input type="text" id="l_desc" placeholder="Цех фасовки"></div>
+    <div class="field"><label><input type="checkbox" id="l_active" checked style="width:auto;"> Линия включена</label></div>
     <div style="display: flex; gap: 10px; margin-top: 15px;">
         <button class="btn" style="flex:1; background: var(--success);" onclick="saveLine()">СОХРАНИТЬ</button>
         <button class="btn" style="flex:1;" onclick="document.getElementById('line_modal').close()">ОТМЕНА</button>
@@ -1148,13 +1152,30 @@
             const l = settingsLines[id];
             document.getElementById('l_name').value = l.name;
             document.getElementById('l_desc').value = l.description || '';
+            document.getElementById('l_active').checked = l.is_active;
             document.getElementById('line_modal_title').innerText = 'Редактировать линию';
         } else {
             document.getElementById('l_name').value = '';
             document.getElementById('l_desc').value = '';
+            document.getElementById('l_active').checked = true;
             document.getElementById('line_modal_title').innerText = 'Новая линия';
         }
         modal.showModal();
+    }
+
+    async function showSettingsError(response, title) {
+        const text = await response.text();
+        let message = text;
+        try {
+            message = JSON.parse(text).error || text;
+        } catch {
+            // Ответ может быть обычным текстом, например при ошибке прокси.
+        }
+        if (response.status === 409) {
+            alert(message + '\nПеред перенастройкой дождитесь ответа STOP. Если STOP сообщил об ошибке, сначала проверьте очередь принтера.');
+        } else {
+            alert(title + ': ' + (message || response.status));
+        }
     }
 
     async function saveLine() {
@@ -1162,7 +1183,7 @@
         const body = {
             name: document.getElementById('l_name').value.trim(),
             description: document.getElementById('l_desc').value.trim(),
-            is_active: settingsLines[idStr]?.is_active ?? true
+            is_active: document.getElementById('l_active').checked
         };
         if (idStr) body.id = parseInt(idStr);
         if (!body.name) return alert('Введите имя линии!');
@@ -1176,7 +1197,7 @@
             document.getElementById('line_modal').close();
             loadSettingsData();
         } else {
-            alert('Ошибка: ' + await res.text());
+            await showSettingsError(res, 'Ошибка сохранения линии');
         }
     }
 
@@ -1259,6 +1280,8 @@
             buffer_limit: parseInt(document.getElementById('p_buffer_limit').value) || 30,
             lead_loop: parseInt(document.getElementById('p_lead_loop').value) || 5,
             is_active: document.getElementById('p_active').checked,
+            line_id: lineId,
+            role,
             unassign: id > 0 && !lineId
         };
 
@@ -1288,23 +1311,9 @@
             body: JSON.stringify(body)
         });
 
-        if (!saveRes.ok) return alert('Ошибка сохранения принтера: ' + await saveRes.text());
-        const savedPrinter = await saveRes.json();
-        const targetPrinterId = id || savedPrinter.printer_id;
-        document.getElementById('p_id').value = targetPrinterId;
-
-        if (lineId) {
-            try {
-                const assignmentRes = await fetch('/api/assignments', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ line_id: lineId, printer_id: targetPrinterId, role: role })
-                });
-                if (!assignmentRes.ok) throw new Error(await assignmentRes.text());
-            } catch (e) {
-                alert('Принтер сохранён, но привязку изменить не удалось. ' + e.message);
-                return;
-            }
+        if (!saveRes.ok) {
+            await showSettingsError(saveRes, 'Ошибка сохранения принтера');
+            return;
         }
 
         document.getElementById('printer_modal').close();
@@ -1410,7 +1419,7 @@
             document.getElementById('scanner_modal').close();
             loadSettingsData();
         } else {
-            alert('Ошибка: ' + await res.text());
+            await showSettingsError(res, 'Ошибка сохранения сканера');
         }
     }
 

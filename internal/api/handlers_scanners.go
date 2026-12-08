@@ -1,7 +1,9 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"rovnoMark/internal/core"
 	"rovnoMark/internal/drivers/scanners"
@@ -32,6 +34,25 @@ func (s *Server) handleScanners(w http.ResponseWriter, r *http.Request) {
 		}
 		if scanner.DriverType != "tcp_camera" {
 			sendJSONError(w, http.StatusBadRequest, "Неподдерживаемый драйвер сканера: "+scanner.DriverType)
+			return
+		}
+
+		s.lineSettingsMu.Lock()
+		defer s.lineSettingsMu.Unlock()
+		var sourceLineID int
+		if scanner.ID != 0 {
+			var err error
+			sourceLineID, err = s.store.GetScannerLineID(scanner.ID)
+			if errors.Is(err, sql.ErrNoRows) {
+				sendJSONError(w, http.StatusBadRequest, "Сканер не найден")
+				return
+			}
+			if err != nil {
+				sendJSONError(w, http.StatusInternalServerError, "Ошибка чтения привязки сканера: "+err.Error())
+				return
+			}
+		}
+		if !s.requireIdleLines(w, sourceLineID, scanner.LineID) {
 			return
 		}
 

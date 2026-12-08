@@ -53,6 +53,12 @@ func (s *Store) SaveLineScanner(scanner models.ScannerConfig) (int64, error) {
 }
 
 // GetScannersByLine возвращает активные сканеры линии в стабильном порядке.
+func (s *Store) GetScannerLineID(scannerID int) (int, error) {
+	var lineID int
+	err := s.db.QueryRow("SELECT line_id FROM line_scanners WHERE id = ?", scannerID).Scan(&lineID)
+	return lineID, err
+}
+
 func (s *Store) GetScannersByLine(lineID int) ([]models.ScannerConfig, error) {
 	if lineID <= 0 {
 		return nil, fmt.Errorf("line_id должен быть положительным")

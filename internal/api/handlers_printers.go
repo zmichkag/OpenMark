@@ -114,6 +114,7 @@ func (s *Server) handlePrintersAdd(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		models.PrinterConfig
 		Unassign bool `json:"unassign"`
+		LineID   int  `json:"line_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		sendJSONError(w, http.StatusBadRequest, err.Error())
@@ -121,28 +122,43 @@ func (s *Server) handlePrintersAdd(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cfg := req.PrinterConfig
-	if req.Unassign {
-		if cfg.ID <= 0 {
-			sendJSONError(w, http.StatusBadRequest, "Для снятия привязки нужен ID принтера")
-			return
-		}
-		id, err := s.store.SaveUnassignedPrinter(cfg)
-		if err != nil {
-			sendJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if s.manager != nil {
-			s.manager.RemovePrinter(int(id))
-		}
-		sendJSON(w, http.StatusOK, map[string]interface{}{"printer_id": id})
+	if cfg.ID < 0 {
+		sendJSONError(w, http.StatusBadRequest, "Некорректный ID принтера")
+		return
+	}
+	if req.Unassign && (cfg.ID <= 0 || req.LineID != 0) {
+		sendJSONError(w, http.StatusBadRequest, "Для снятия привязки нужен ID принтера без целевой линии")
+		return
+	}
+	if req.LineID < 0 {
+		sendJSONError(w, http.StatusBadRequest, "Некорректный ID линии")
+		return
+	}
+	s.lineSettingsMu.Lock()
+	defer s.lineSettingsMu.Unlock()
+	if !s.requireIdlePrinterLines(w, cfg.ID, req.LineID) {
 		return
 	}
 
-	newID, err := s.store.SavePrinter(cfg)
+	var newID int64
+	var err error
+	if req.Unassign || req.LineID > 0 {
+		newID, err = s.store.SavePrinterWithAssignment(cfg, req.LineID)
+	} else {
+		newID, err = s.store.SavePrinter(cfg)
+	}
 	if err != nil {
 		sendJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if req.Unassign {
+		if s.manager != nil {
+			s.manager.RemovePrinter(int(newID))
+		}
+		sendJSON(w, http.StatusOK, map[string]interface{}{"printer_id": newID})
+		return
+	}
+
 	cfg.ID = int(newID)
 
 	// Создаем драйвер через централизованную фабрику
