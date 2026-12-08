@@ -65,6 +65,7 @@ type duplicateDetector struct {
 }
 
 func (detector *duplicateDetector) resetContinuity() {
+	detector.lastKI = ""
 	detector.noReads = 0
 	detector.timer = streamReadFilter{}
 	detector.unassigned = streamReadFilter{}
@@ -133,11 +134,15 @@ func (manager *ScannerManager) processStreamFrame(config models.ScannerConfig, d
 		}
 		first, duplicate = detector.observe(event, minNoReads)
 	}
-	if event.KI == "" {
+	if event.Code == "" || event.IsNoRead {
 		return
 	}
+	readKey := event.KI
+	if readKey == "" {
+		readKey = "code:" + event.Code
+	}
 	var shard string
-	if timer.allow(event.KI, event.Timestamp) {
+	if timer.allow(readKey, event.Timestamp) {
 		read, file, err := manager.store.RecordStreamRead(config, event.Task.ID, event.Code, event.RawData, event.Timestamp)
 		shard = file
 		if err != nil {

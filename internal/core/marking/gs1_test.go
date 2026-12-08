@@ -8,6 +8,21 @@ import (
 	"testing"
 )
 
+func TestShortGS1SupportsRealAndLegacySeparators(t *testing.T) {
+	const ki = "0104601234567890215ABCde"
+	const tail = "93CcKk"
+	for _, separator := range []string{marking.ASCII_GS, "<GS>", "29"} {
+		raw := ki + separator + tail
+		parsed, err := marking.ParseAndValidateShortGS1(raw)
+		if err != nil {
+			t.Fatalf("separator %q: %v", separator, err)
+		}
+		if got := parsed.ToDBFormat(); got != ki+"<GS>"+tail {
+			t.Fatalf("separator %q: code = %q", separator, got)
+		}
+	}
+}
+
 func TestRealCodesNormalization(t *testing.T) {
 	file, err := os.Open("main_task_codes.csv")
 	if err != nil {

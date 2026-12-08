@@ -141,30 +141,34 @@ func parseShortGS1(raw string, applyImportGuard bool) (*ShortDataMatrix, error) 
 	}
 	work = work[2:]
 
-	// Проверяем длину хвоста для серийника и кода страны
-	if len(work) < 6 {
+	// Настоящий GS задаёт границу AI 21, даже если внутри серии есть цифры 29.
+	const shortSerialLength = 6
+	serialWithCountry, tail, hasSeparator := strings.Cut(work, "<GS>")
+	if !hasSeparator {
+		if len(work) < shortSerialLength {
+			return nil, ErrMissingAI21
+		}
+		serialWithCountry = work[:shortSerialLength]
+		// В старых выгрузках 1С разделитель иногда записан цифрами 29.
+		tail, hasSeparator = strings.CutPrefix(work[shortSerialLength:], "29")
+	}
+	if len(serialWithCountry) != shortSerialLength {
 		return nil, ErrMissingAI21
 	}
 
-	countryChar := work[0]
+	countryChar := serialWithCountry[0]
 	if _, ok := validCountryCodes[countryChar]; !ok {
 		return nil, fmt.Errorf("%w: '%c'", ErrInvalidCountryCode, countryChar)
 	}
 
-	serial := work[1:6]
+	serial := serialWithCountry[1:]
 	if !serialRegex.MatchString(serial) {
 		return nil, fmt.Errorf("недопустимые символы в серийном номере AI '21': %s", serial)
 	}
-	work = work[6:]
-
-	// 3. Проверка символа-разделителя GS / FNC1 (после NormalizeToCanonical здесь всегда <GS>)
-	if strings.HasPrefix(work, "<GS>") {
-		work = work[4:]
-	} else if strings.HasPrefix(work, "29") { // Бывает в кривых выгрузках 1С как чистый текст
-		work = work[2:]
-	} else {
+	if !hasSeparator {
 		return nil, ErrMissingGS
 	}
+	work = tail
 
 	// 4. Группа 3: AI '93' + 4 символа
 	if !strings.HasPrefix(work, "93") {

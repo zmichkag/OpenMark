@@ -7,14 +7,16 @@ import (
 	"rovnoMark/internal/core"
 	"rovnoMark/internal/models"
 	"rovnoMark/internal/storage"
+	"strings"
 	"testing"
 	"time"
 )
 
 const (
-	codeA = "0104601234567890215AbC01<GS>93CcKk"
-	codeB = "0104601234567890215abc01<GS>93CcKk"
-	codeC = "0104601234567890215AbC02<GS>93CcKk"
+	codeA    = "0104601234567890215AbC01<GS>93CcKk"
+	codeB    = "0104601234567890215abc01<GS>93CcKk"
+	codeC    = "0104601234567890215AbC02<GS>93CcKk"
+	longCode = "0104601234567890215AbC012345678<GS>93CcKk"
 )
 
 func TestDuplicateAcceptance(t *testing.T) {
@@ -72,6 +74,7 @@ func TestDuplicateAcceptance(t *testing.T) {
 		{"two returns after NoReads", []string{codeA, n, r, n, codeA, n, r, n, codeA}, nil, 2, 1},
 		{"other exact KI preserves case", []string{codeA, codeB, codeA}, nil, 1, 2},
 		{"unknown interrupts NoReads", []string{codeA, n, n, "NoReads", r, codeA}, nil, 0, 1},
+		{"unsupported KI does not act as a separator", []string{codeA, longCode, codeA}, nil, 0, 2},
 		{"sliding timer", []string{codeA, codeA, codeA}, []time.Duration{0, 1500 * time.Millisecond, 3 * time.Second}, 0, 1},
 		{"inclusive two seconds", []string{codeA, codeA}, []time.Duration{0, 2 * time.Second}, 0, 2},
 		{"three KIs twice", []string{codeA, n, n, n, n, codeB, n, n, n, n, codeC, n, n, n, n,
@@ -91,6 +94,116 @@ func TestDuplicateAcceptance(t *testing.T) {
 				want = 1
 			}
 			run(t, append(frames, codeA), nil, want, distinct+1)
+		})
+	}
+}
+
+func TestLongAI21RemainsInScanJournal(t *testing.T) {
+	const embedded29A = "0104601234567890215ABCde2993XYZ<GS>93CcKk"
+	const embedded29B = "0104601234567890215ABCde2993UVW<GS>93CcKk"
+	for _, tt := range []struct {
+		name        string
+		first, next string
+		want        []string
+	}{
+		{"same long code", longCode, longCode, []string{longCode}},
+		{"real GS after embedded 29", embedded29A, embedded29B, []string{embedded29A, embedded29B}},
+	} {
+		for _, enabled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/detection=%t", tt.name, enabled), func(t *testing.T) {
+				store := storage.New(t.TempDir())
+				defer store.Close()
+				manager := core.NewScannerManager(store)
+				cfg := models.ScannerConfig{ID: 1, LineID: 1, SettingsJSON: fmt.Sprintf(`{"duplicate_detection_enabled":%t}`, enabled)}
+				taskID, err := store.CreateTask(cfg.LineID, "", "", "", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				camera := testCamera(manager, cfg, 8)
+				start := time.Now()
+				sendTestFrame(camera, start, "]d2"+strings.ReplaceAll(tt.first, "<GS>", "\x1d"))
+				for i := 1; i <= 3; i++ {
+					sendTestFrame(camera, start.Add(time.Duration(i)*time.Millisecond), "NoRead")
+				}
+				sendTestFrame(camera, start.Add(time.Second), strings.ReplaceAll(tt.next, "<GS>", "\x1d"))
+				close(camera.events)
+				if err := manager.Close(); err != nil {
+					t.Fatal(err)
+				}
+				reads, err := store.GetTaskScanReadsDump(int(taskID))
+				if err != nil {
+					t.Fatalf("reads = %+v, error = %v", reads, err)
+				}
+				journal, err := store.GetDuplicateJournal(context.Background(), storage.DuplicateFilter{ScannerID: cfg.ID})
+				if err != nil || journal.Total == nil || *journal.Total != 0 || len(reads) != len(tt.want) {
+					t.Fatalf("reads = %+v, expected %v, duplicate events = %+v, error = %v", reads, tt.want, journal.Events, err)
+				}
+				for i, read := range reads {
+					if read.Code != tt.want[i] {
+						t.Fatalf("read %d = %q, want %q", i, read.Code, tt.want[i])
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestReconnectKeepsWindowWithoutUsingLastKI(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		second      []string
+		wantSuspect bool
+	}{
+		{"first frame after reconnect", []string{codeA}, false},
+		{"different KI in new stream", []string{codeB, codeA}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := storage.New(t.TempDir())
+			defer store.Close()
+			manager := core.NewScannerManager(store)
+			cfg := models.ScannerConfig{ID: 1, LineID: 1, SettingsJSON: `{"duplicate_detection_enabled":true}`}
+			taskID, err := store.CreateTask(cfg.LineID, "", "", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			camera := testCamera(manager, cfg, 8)
+			for _, frames := range [][]string{{codeA, codeB}, tt.second} {
+				server, client := net.Pipe()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					defer server.Close()
+					_ = camera.readConnection(server)
+				}()
+				_, err := fmt.Fprint(client, strings.Join(frames, "\n")+"\n")
+				client.Close()
+				<-done
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			close(camera.events)
+			if err := manager.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reads, err := store.GetTaskScanReadsDump(int(taskID))
+			if err != nil || len(reads) != 2+len(tt.second) {
+				t.Fatalf("reads = %+v, error = %v", reads, err)
+			}
+			journal, err := store.GetDuplicateJournal(context.Background(), storage.DuplicateFilter{ScannerID: cfg.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tt.wantSuspect {
+				if len(journal.Events) != 0 {
+					t.Fatalf("old stream triggered a suspicion: %+v", journal.Events)
+				}
+				return
+			}
+			if len(journal.Events) != 1 || journal.Events[0].Reason != models.DuplicateAfterOtherKI ||
+				journal.Events[0].FirstReadID != reads[0].ID || !journal.Events[0].RepeatReadAt.Equal(reads[3].ReadAt) {
+				t.Fatalf("journal = %+v, reads = %+v", journal.Events, reads)
+			}
 		})
 	}
 }

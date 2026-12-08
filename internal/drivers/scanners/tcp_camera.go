@@ -25,6 +25,7 @@ const (
 )
 
 var regionFramePattern = regexp.MustCompile(`(?i)^Region\d+\s*,\s*(.*)$`)
+var cameraMarkingPrefix = regexp.MustCompile(`^01[0-9]{14}21`)
 
 type TCPDriver struct {
 	config models.ScannerConfig
@@ -174,8 +175,12 @@ func (driver *TCPDriver) handleReceivedFrame(raw []byte, now time.Time, task sto
 			Code:      payload,
 			RawData:   []byte(payload),
 			Timestamp: now,
-			IsNoRead:  driver.task == nil || !incomplete,
+			IsNoRead:  true,
 			Task:      task,
+		}
+		if driver.task != nil && incomplete {
+			event.Code = ""
+			event.IsNoRead = false
 		}
 		driver.emit(event)
 		return
@@ -194,9 +199,13 @@ func (driver *TCPDriver) handleReceivedFrame(raw []byte, now time.Time, task sto
 			Task:      task,
 		}
 		if !incomplete {
-			if parsed, err := marking.ParseCameraGS1(cameraGS1(payload)); err == nil {
+			value := cameraGS1(payload)
+			if parsed, err := marking.ParseCameraGS1(value); err == nil {
 				event.Code = parsed.ToDBFormat()
 				event.KI = parsed.IdentificationCode()
+			} else if hasCameraMarkingPayload(value) {
+				// Формат маркировки может не поддерживаться детектором. Сохраняем полный код в обычном журнале.
+				event.Code = value
 			}
 		}
 		driver.emit(event)
@@ -219,6 +228,13 @@ func (driver *TCPDriver) handleReceivedFrame(raw []byte, now time.Time, task sto
 		Timestamp: now,
 	}
 	driver.emit(event)
+}
+
+func hasCameraMarkingPayload(value string) bool {
+	canonical := marking.NormalizeToCanonical(value)
+	prefix := cameraMarkingPrefix.FindString(canonical)
+	serial := canonical[len(prefix):]
+	return prefix != "" && serial != "" && !strings.HasPrefix(serial, "<GS>")
 }
 
 func (driver *TCPDriver) emit(event core.ScanEvent) {
