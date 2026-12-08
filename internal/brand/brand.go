@@ -7,7 +7,7 @@ import (
 var (
 	Name       = "OpenMark"
 	Vendor     = "Industrial Gateway"
-	SupportURL = "support@local.net"
+	SupportURL = "zmichok@gmail.com"
 )
 
 func GetName() string {
