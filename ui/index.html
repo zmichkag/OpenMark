@@ -227,8 +227,8 @@
 
 <div class="top-nav-row">
     <div class="tabs">
-        <button class="tab-btn active" onclick="switchTab('monitoring')">Мониторинг парка</button>
-        <button class="tab-btn" onclick="switchTab('settings')">Настройки</button>
+        <button class="tab-btn active" aria-controls="monitoring" aria-pressed="true" onclick="switchTab('monitoring')">Мониторинг парка</button>
+        <button class="tab-btn" aria-controls="settings" aria-pressed="false" onclick="switchTab('settings')">Настройки</button>
     </div>
     <!-- НИЖНЕЕ ПОЛЕ: Оперативные варнинги и алерты -->
     <div class="alerts-strip" id="operational-alerts">
@@ -324,7 +324,7 @@
         <button class="btn" onclick="document.getElementById('printer_modal').close()">✕</button>
     </div>
     <input type="hidden" id="p_id">
-    <div class="field"><label>Привязка к линии:</label><select id="p_line_assign"></select></div>
+    <div class="field"><label>Привязка к линии:</label><select id="p_line_assign" onchange="syncPrinterActivity()"></select></div>
     <div class="field"><label>Роль на линии:</label>
         <select id="p_role_assign">
             <option value="PRIMARY">PRIMARY (Основной / Дорожка 1)</option>
@@ -478,9 +478,10 @@
 </dialog>
 
 <script>
-    window.printersMap = {};
     window.linesMap = {};
     window.scannersMap = {};
+    let settingsLines = {};
+    let settingsPrinters = {};
     window.assignmentsList = [];
 
     let pendingStopTaskId = null;
@@ -546,9 +547,14 @@
     }
 
     function switchTab(tabId) {
-        document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-        document.getElementById(tabId).classList.add('active');
+        document.querySelectorAll('.tab-content').forEach(tab => {
+            tab.classList.toggle('active', tab.id === tabId);
+        });
+        document.querySelectorAll('.tab-btn').forEach(button => {
+            const active = button.getAttribute('aria-controls') === tabId;
+            button.classList.toggle('active', active);
+            button.setAttribute('aria-pressed', String(active));
+        });
         if (tabId === 'settings') loadSettingsData();
         if (tabId === 'control' && typeof updateControlTargets === 'function') updateControlTargets();
     }
@@ -1015,7 +1021,6 @@
 
     function renderPrintersGrid(data) {
         (data.lines || []).forEach(l => { window.linesMap[l.id] = l; });
-        (data.all_printers || []).forEach(p => { window.printersMap[p.id] = p; });
     }
 
     function renderLogs(logs) {
@@ -1024,85 +1029,49 @@
 
     async function loadSettingsData() {
         const container = document.getElementById('settings-lines-tree');
+        const unassignedBox = document.getElementById('settings-unassigned-box');
+        const unassignedList = document.getElementById('settings-unassigned-list');
         container.innerHTML = '<div style="color: var(--text-muted);">Обновление данных...</div>';
 
         try {
-            const [linesRes, printRes, scanRes, assignRes] = await Promise.all([
-                fetch('/api/lines'),
-                fetch('/api/printers'),
-                fetch('/api/scanners'),
-                fetch('/api/assignments')
-            ]);
+            const response = await fetch('/api/settings/equipment');
+            if (!response.ok) throw new Error(await response.text());
+            const data = await response.json();
+            const lines = data.lines || [];
+            const allPrinters = data.printers || [];
+            const allScanners = data.scanners || [];
+            const assignments = new Map((data.assignments || []).map(a => [a.printer_id, a]));
 
-            const lines = await linesRes.json() || [];
-            const printData = await printRes.json() || {};
-            const allPrinters = printData.all_printers || [];
-            const allScanners = await scanRes.json() || [];
-            const assignments = await assignRes.json() || [];
+            settingsLines = Object.fromEntries(lines.map(l => [l.id, l]));
+            settingsPrinters = Object.fromEntries(allPrinters.map(p => {
+                const assignment = assignments.get(p.id);
+                return [p.id, { ...p, line_id: assignment?.line_id, role: assignment?.role || 'PRIMARY' }];
+            }));
+            window.scannersMap = Object.fromEntries(allScanners.map(s => [s.id, s]));
+            const printers = Object.values(settingsPrinters);
 
-            window.linesMap = {};
-            lines.forEach(l => window.linesMap[l.id] = l);
-            window.printersMap = {};
-            allPrinters.forEach(p => {
-                window.printersMap[p.id] = p;
-            });
-            window.scannersMap = {};
-            allScanners.forEach(s => window.scannersMap[s.id] = s);
-
-            const printerLineMap = {};
-            const printerRoleMap = {};
-            assignments.forEach(a => {
-                printerLineMap[a.printer_id] = a.line_id;
-                printerRoleMap[a.printer_id] = a.role;
-            });
-
-            allPrinters.forEach(p => {
-                if (printerLineMap[p.id]) p.line_id = printerLineMap[p.id];
-                if (printerRoleMap[p.id]) p.role = printerRoleMap[p.id];
-            });
-
-            const lineOptions = lines.map(l => `<option value="${l.id}">${l.name}</option>`).join('');
+            const lineOptions = lines.map(l => `<option value="${l.id}">${esc(l.name)}${l.is_active ? '' : ' (выключена)'}</option>`).join('');
             document.getElementById('p_line_assign').innerHTML = '<option value="">-- Без привязки --</option>' + lineOptions;
-            document.getElementById('s_line').innerHTML = lineOptions;
+            document.getElementById('s_line').innerHTML = '<option value="">-- Выберите линию --</option>' + lineOptions;
             document.getElementById('s_target_device').innerHTML = '<option value="">-- Не выбран --</option>' +
-                allPrinters.map(p => `<option value="${p.id}">${p.name} (${p.ip})</option>`).join('');
+                printers.map(p => `<option value="${p.id}">${esc(p.name)} (${esc(p.ip)})</option>`).join('');
 
             container.innerHTML = lines.map(line => {
-                const linePrinters = allPrinters.filter(p => printerLineMap[p.id] === line.id);
+                const linePrinters = printers.filter(p => p.line_id === line.id);
                 const lineScanners = allScanners.filter(s => s.line_id === line.id);
 
-                const printersHtml = linePrinters.length ? linePrinters.map(p => `
-                <div style="background:#1e1e1e; border:1px solid #333; border-radius:6px; padding:10px; display:flex; justify-content:space-between; align-items:center;">
-                    <div>
-                        <b>🖨️ ${p.name}</b>
-                        <span style="font-size:0.75rem; background:#2a2a2a; padding:2px 6px; border-radius:4px; margin-left:6px; color:var(--primary);">${printerRoleMap[p.id] || 'PRIMARY'}</span>
-                        <div style="font-size:0.8rem; color:#aaa; margin-top:2px;">${p.ip}:${p.port} (${p.driver_type})</div>
-                    </div>
-                    <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="openPrinterModal(${p.id})">ИЗМЕНИТЬ</button>
-                </div>
-            `).join('') : '<div style="color:#666; font-size:0.85rem; padding:5px;">Нет привязанных принтеров</div>';
-
-                const scannersHtml = lineScanners.length ? lineScanners.map(s => `
-                <div style="background:#1e1e1e; border:1px solid #333; border-radius:6px; padding:10px; display:flex; justify-content:space-between; align-items:center;">
-                    <div>
-                        <b>📷 ${s.name}</b>
-                        <span style="font-size:0.75rem; background:#2a2a2a; padding:2px 6px; border-radius:4px; margin-left:6px; color:#a78bfa;">${scannerRoleLabel(s.role)}</span>
-                        <div style="font-size:0.8rem; color:#aaa; margin-top:2px;">${s.address}:${s.port || '-'}</div>
-                        <div style="font-size:0.8rem; color:#aaa;">${scannerModeSummary(s)}</div>
-                    </div>
-                    <div>
-                        <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="showScannerDuplicates(${s.id})">ДУБЛИ</button>
-                        <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="openScannerModal(${s.id})">ИЗМЕНИТЬ</button>
-                    </div>
-                </div>
-            `).join('') : '<div style="color:#666; font-size:0.85rem; padding:5px;">Нет привязанных камер</div>';
+                const printersHtml = linePrinters.map(p => renderSettingsPrinter(p)).join('') ||
+                    '<div style="color:#666; font-size:0.85rem; padding:5px;">Нет привязанных принтеров</div>';
+                const scannersHtml = lineScanners.map(s => renderSettingsScanner(s)).join('') ||
+                    '<div style="color:#666; font-size:0.85rem; padding:5px;">Нет привязанных камер</div>';
 
                 return `
             <div style="background:var(--surface); border:1px solid #2d2d2d; border-radius:8px; padding:15px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #333; padding-bottom:10px; margin-bottom:12px;">
                     <div>
-                        <span style="font-size:1.15rem; font-weight:bold; color:#fff;">Линия: ${line.name}</span>
-                        ${line.description ? `<span style="color:var(--text-muted); font-size:0.85rem; margin-left:10px;">(${line.description})</span>` : ''}
+                        <span style="font-size:1.15rem; font-weight:bold; color:#fff;">Линия: ${esc(line.name)}</span>
+                        ${line.is_active ? '' : '<span style="color:var(--warning); margin-left:8px;">Выключена</span>'}
+                        ${line.description ? `<span style="color:var(--text-muted); font-size:0.85rem; margin-left:10px;">(${esc(line.description)})</span>` : ''}
                     </div>
                     <div style="display:flex; gap:8px;">
                         <button class="btn" style="font-size:0.8rem; background:#292929;" onclick="openPrinterModal(null, ${line.id})">+ Принтер</button>
@@ -1124,35 +1093,59 @@
             </div>`;
             }).join('');
 
-            const unassignedPrinters = allPrinters.filter(p => !printerLineMap[p.id]);
-            const unassignedBox = document.getElementById('settings-unassigned-box');
-            const unassignedList = document.getElementById('settings-unassigned-list');
-
-            if (unassignedPrinters.length > 0) {
-                unassignedBox.style.display = 'block';
-                unassignedList.innerHTML = unassignedPrinters.map(p => `
-                <div style="background:#1a1a1a; border:1px solid #333; border-radius:6px; padding:10px; display:flex; justify-content:space-between; align-items:center;">
-                    <div>
-                        <b>${p.name}</b> (${p.ip})
-                        <div style="font-size:0.75rem; color:#888;">${p.driver_type}</div>
-                    </div>
-                    <button class="btn" style="font-size:0.75rem;" onclick="openPrinterModal(${p.id})">Привязать</button>
-                </div>
-            `).join('');
-            } else {
-                unassignedBox.style.display = 'none';
-            }
+            const unassignedPrinters = printers.filter(p => !settingsLines[p.line_id]);
+            const unassignedScanners = allScanners.filter(s => !settingsLines[s.line_id]);
+            unassignedList.innerHTML = [
+                ...unassignedPrinters.map(p => renderSettingsPrinter(p, true)),
+                ...unassignedScanners.map(s => renderSettingsScanner(s, true))
+            ].join('');
+            unassignedBox.style.display = unassignedList.innerHTML ? 'block' : 'none';
 
         } catch (e) {
-            container.innerHTML = `<div style="color:var(--danger);">Ошибка загрузки: ${e.message}</div>`;
+            unassignedBox.style.display = 'none';
+            container.innerHTML = `<div style="color:var(--danger);">Ошибка загрузки: ${esc(e.message)}</div>`;
         }
+    }
+
+    function equipmentActivity(isActive) {
+        return isActive
+            ? '<span style="color:var(--success);">Включён</span>'
+            : '<span style="color:var(--warning);">Выключен</span>';
+    }
+
+    function renderSettingsPrinter(p, unassigned = false) {
+        return `
+            <div style="background:#1e1e1e; border:1px solid #333; border-radius:6px; padding:10px; display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                    <b>🖨️ ${esc(p.name)}</b>
+                    ${unassigned ? '' : `<span style="color:var(--primary);">${esc(p.role)}</span>`}
+                    <div style="font-size:0.8rem; color:#aaa;">${esc(p.ip)}:${p.port} (${esc(p.driver_type)}) · ${equipmentActivity(p.is_active)}</div>
+                </div>
+                <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="openPrinterModal(${p.id})">${unassigned ? 'Привязать' : 'ИЗМЕНИТЬ'}</button>
+            </div>`;
+    }
+
+    function renderSettingsScanner(s, unassigned = false) {
+        return `
+            <div style="background:#1e1e1e; border:1px solid #333; border-radius:6px; padding:10px; display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                    <b>📷 ${esc(s.name)}</b>
+                    <span style="color:#a78bfa;">${esc(scannerRoleLabel(s.role))}</span>
+                    <div style="font-size:0.8rem; color:#aaa;">${esc(s.address)}:${s.port || '-'} · ${equipmentActivity(s.is_active)}</div>
+                    <div style="font-size:0.8rem; color:#aaa;">${scannerModeSummary(s)}</div>
+                </div>
+                <div>
+                    <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="showScannerDuplicates(${s.id})">ДУБЛИ</button>
+                    <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="openScannerModal(${s.id})">${unassigned ? 'Привязать' : 'ИЗМЕНИТЬ'}</button>
+                </div>
+            </div>`;
     }
 
     function openLineModal(id = null) {
         const modal = document.getElementById('line_modal');
         document.getElementById('l_id').value = id || '';
-        if (id && window.linesMap[id]) {
-            const l = window.linesMap[id];
+        if (id && settingsLines[id]) {
+            const l = settingsLines[id];
             document.getElementById('l_name').value = l.name;
             document.getElementById('l_desc').value = l.description || '';
             document.getElementById('line_modal_title').innerText = 'Редактировать линию';
@@ -1169,7 +1162,7 @@
         const body = {
             name: document.getElementById('l_name').value.trim(),
             description: document.getElementById('l_desc').value.trim(),
-            is_active: true
+            is_active: settingsLines[idStr]?.is_active ?? true
         };
         if (idStr) body.id = parseInt(idStr);
         if (!body.name) return alert('Введите имя линии!');
@@ -1191,8 +1184,8 @@
         const modal = document.getElementById('printer_modal');
         document.getElementById('p_id').value = id || '';
 
-        if (id && window.printersMap[id]) {
-            const p = window.printersMap[id];
+        if (id && settingsPrinters[id]) {
+            const p = settingsPrinters[id];
             document.getElementById('p_name').value = p.name;
             document.getElementById('p_ip').value = p.ip;
             document.getElementById('p_port').value = p.port || 9100;
@@ -1239,7 +1232,15 @@
 
         togglePumperFields();
         toggleDriverExtraFields();
+        syncPrinterActivity();
         modal.showModal();
+    }
+
+    function syncPrinterActivity() {
+        const activity = document.getElementById('p_active');
+        const existing = !!document.getElementById('p_id').value;
+        activity.disabled = existing && !document.getElementById('p_line_assign').value;
+        if (activity.disabled) activity.checked = false;
     }
 
     async function submitPrinterModal() {
@@ -1257,11 +1258,12 @@
             pumper_mode: document.getElementById('p_pumper_mode').value,
             buffer_limit: parseInt(document.getElementById('p_buffer_limit').value) || 30,
             lead_loop: parseInt(document.getElementById('p_lead_loop').value) || 5,
-            is_active: document.getElementById('p_active').checked
+            is_active: document.getElementById('p_active').checked,
+            unassign: id > 0 && !lineId
         };
 
         // Сохраняем прочие кастомные ключи settings (например, trace_wire), если редактируем существующий принтер
-        const existingPrinter = id && window.printersMap[id] ? window.printersMap[id] : null;
+        const existingPrinter = settingsPrinters[id];
         const settings = parsePrinterSettings(existingPrinter?.settings);
 
         if (driverType === 'bizerba') {
@@ -1289,13 +1291,20 @@
         if (!saveRes.ok) return alert('Ошибка сохранения принтера: ' + await saveRes.text());
         const savedPrinter = await saveRes.json();
         const targetPrinterId = id || savedPrinter.printer_id;
+        document.getElementById('p_id').value = targetPrinterId;
 
-        if (lineId && targetPrinterId) {
-            await fetch('/api/assignments', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ line_id: lineId, printer_id: targetPrinterId, role: role })
-            });
+        if (lineId) {
+            try {
+                const assignmentRes = await fetch('/api/assignments', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ line_id: lineId, printer_id: targetPrinterId, role: role })
+                });
+                if (!assignmentRes.ok) throw new Error(await assignmentRes.text());
+            } catch (e) {
+                alert('Принтер сохранён, но привязку изменить не удалось. ' + e.message);
+                return;
+            }
         }
 
         document.getElementById('printer_modal').close();
@@ -1338,7 +1347,7 @@
 
         if (id && window.scannersMap[id]) {
             const s = window.scannersMap[id];
-            document.getElementById('s_line').value = s.line_id;
+            document.getElementById('s_line').value = settingsLines[s.line_id] ? s.line_id : '';
             document.getElementById('s_name').value = s.name;
             document.getElementById('s_address').value = s.address;
             document.getElementById('s_port').value = s.port || 3000;
@@ -1364,6 +1373,11 @@
 
     async function submitScannerModal() {
         const id = parseInt(document.getElementById('s_id').value) || 0;
+        const lineId = parseInt(document.getElementById('s_line').value) || 0;
+        if (!lineId) {
+            alert('Выберите линию для сканера.');
+            return;
+        }
         const settings = scannerSettings(window.scannersMap[id]);
         const threshold = document.getElementById('s_duplicate_noreads');
         if (!Number.isSafeInteger(threshold.valueAsNumber) || threshold.valueAsNumber < 1) {
@@ -1375,7 +1389,7 @@
         settings.duplicate_min_noreads = threshold.valueAsNumber;
         const body = {
             id,
-            line_id: parseInt(document.getElementById('s_line').value),
+            line_id: lineId,
             name: document.getElementById('s_name').value.trim(),
             driver_type: 'tcp_camera',
             address: document.getElementById('s_address').value.trim(),

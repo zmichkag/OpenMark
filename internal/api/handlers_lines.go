@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"rovnoMark/internal/models"
+	"strconv"
 )
 
 func (s *Server) handleLines(w http.ResponseWriter, r *http.Request) {
@@ -67,6 +68,21 @@ func (s *Server) handleAssignments(w http.ResponseWriter, r *http.Request) {
 			"line_id":    req.LineID,
 			"printer_id": req.PrinterID,
 		})
+
+	case http.MethodDelete:
+		printerID, err := strconv.Atoi(r.URL.Query().Get("printer_id"))
+		if err != nil || printerID <= 0 {
+			sendJSONError(w, http.StatusBadRequest, "Некорректный printer_id")
+			return
+		}
+		if err := s.store.UnassignPrinter(printerID); err != nil {
+			sendJSONError(w, http.StatusInternalServerError, "Ошибка снятия привязки: "+err.Error())
+			return
+		}
+		if s.manager != nil {
+			s.manager.RemovePrinter(printerID)
+		}
+		w.WriteHeader(http.StatusNoContent)
 
 	default:
 		sendJSONError(w, http.StatusMethodNotAllowed, "Метод не поддерживается")

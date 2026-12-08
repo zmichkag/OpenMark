@@ -448,6 +448,10 @@ func ensurePrinterSettingsColumn(db *sql.DB) error {
 			foundColumn = true
 		}
 	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("ошибка обхода схемы printers: %w", err)
+	}
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("ошибка закрытия результата проверки printers: %w", err)
 	}
@@ -647,6 +651,27 @@ func (s *Store) AssignPrinterToLine(lineID, printerID int, role string) error {
 	return err
 }
 
+func (s *Store) UnassignPrinter(printerID int) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(`UPDATE printers SET is_active = 0 WHERE id = ?`, printerID); err != nil {
+		return err
+	}
+	if err := deletePrinterAssignments(tx, printerID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func deletePrinterAssignments(tx *sql.Tx, printerID int) error {
+	_, err := tx.Exec(`DELETE FROM line_printers WHERE printer_id = ?`, printerID)
+	return err
+}
+
 func (s *Store) FetchAndAssignCodesAlternating(taskID int, printerID int, role string, limit int) ([]models.TaskCode, error) {
 	db := s.getCodesDB()
 	tx, err := db.Begin()
@@ -695,6 +720,9 @@ func (s *Store) FetchAndAssignCodesAlternating(taskID int, printerID int, role s
 		list = append(list, tc)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if len(list) == 0 {
 		return nil, nil
 	}
@@ -752,6 +780,9 @@ func (s *Store) FetchAndAssignCodes(taskID int, printerID int, limit int) ([]mod
 		list = append(list, tc)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if len(list) == 0 {
 		return nil, nil
 	}
@@ -791,6 +822,9 @@ func (s *Store) GetPendingCodes(taskID int, limit int) ([]models.TaskCode, error
 			return nil, fmt.Errorf("ошибка сканирования строки task_codes: %w", err)
 		}
 		codes = append(codes, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ошибка чтения pending кодов: %w", err)
 	}
 	return codes, nil
 }
@@ -908,7 +942,21 @@ func (s *Store) GetActiveTaskByLine(lineID int) (int, error) {
 }
 
 func (s *Store) GetAllLines() ([]models.LineConfig, error) {
-	query := `SELECT id, name, description, is_active FROM lines WHERE is_deleted = 0 AND is_active = 1 ORDER BY name ASC`
+	return s.getLineConfigs(false)
+}
+
+// GetLineConfigs включает выключенные линии для экрана настроек.
+func (s *Store) GetLineConfigs() ([]models.LineConfig, error) {
+	return s.getLineConfigs(true)
+}
+
+func (s *Store) getLineConfigs(includeInactive bool) ([]models.LineConfig, error) {
+	query := `SELECT id, name, COALESCE(description, ''), COALESCE(is_active, 0)
+		FROM lines WHERE is_deleted = 0`
+	if !includeInactive {
+		query += " AND is_active = 1"
+	}
+	query += " ORDER BY name ASC"
 	rows, err := s.db.Query(query)
 	if err != nil {
 		return nil, err
@@ -918,15 +966,16 @@ func (s *Store) GetAllLines() ([]models.LineConfig, error) {
 	var list []models.LineConfig
 	for rows.Next() {
 		var l models.LineConfig
-		if err := rows.Scan(&l.ID, &l.Name, &l.Description, &l.IsActive); err == nil {
-			list = append(list, l)
+		if err := rows.Scan(&l.ID, &l.Name, &l.Description, &l.IsActive); err != nil {
+			return nil, err
 		}
+		list = append(list, l)
 	}
-	return list, nil
+	return list, rows.Err()
 }
 
 func (s *Store) GetAllPrinters() ([]models.PrinterConfig, error) {
-	query := `SELECT id, name, ip, port, driver_type, is_active, 
+	query := `SELECT id, name, ip, port, driver_type, COALESCE(is_active, 0),
 	                 COALESCE(pumper_mode, 'fast_single'), 
 	                 COALESCE(buffer_limit, 30), 
 	                 COALESCE(lead_loop, 5), 
@@ -960,6 +1009,31 @@ func (s *Store) GetAllPrinters() ([]models.PrinterConfig, error) {
 }
 
 func (s *Store) SavePrinter(p models.PrinterConfig) (int64, error) {
+	return savePrinter(s.db, p)
+}
+
+// SaveUnassignedPrinter сохраняет настройки, выключает принтер и снимает привязку вместе.
+func (s *Store) SaveUnassignedPrinter(p models.PrinterConfig) (int64, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	p.IsActive = false
+	id, err := savePrinter(tx, p)
+	if err != nil {
+		return 0, err
+	}
+	if err := deletePrinterAssignments(tx, int(id)); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit()
+}
+
+func savePrinter(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, p models.PrinterConfig) (int64, error) {
 	query := `INSERT OR REPLACE INTO printers 
 		(id, name, ip, port, driver_type, is_active, pumper_mode, buffer_limit, lead_loop, settings_json) 
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -976,7 +1050,7 @@ func (s *Store) SavePrinter(p models.PrinterConfig) (int64, error) {
 	bufferLimit := p.GetEffectiveBufferLimit()
 	leadLoop := p.GetEffectiveLeadLoop()
 
-	res, err := s.db.Exec(query, id, p.Name, p.IP, p.Port, p.DriverType, p.IsActive, pumperMode, bufferLimit, leadLoop, settingsStr)
+	res, err := db.Exec(query, id, p.Name, p.IP, p.Port, p.DriverType, p.IsActive, pumperMode, bufferLimit, leadLoop, settingsStr)
 	if err != nil {
 		return 0, err
 	}
@@ -1028,6 +1102,9 @@ func (s *Store) GetPrintersByLine(lineID int) ([]models.PrinterConfig, error) {
 		p.Settings = []byte(settingsRaw)
 		list = append(list, p)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return list, nil
 }
 
@@ -1045,8 +1122,13 @@ func (s *Store) GetPrinterLineMap() (map[int]int, error) {
 	m := make(map[int]int)
 	for rows.Next() {
 		var pid, lid int
-		rows.Scan(&pid, &lid)
+		if err := rows.Scan(&pid, &lid); err != nil {
+			return nil, err
+		}
 		m[pid] = lid
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return m, nil
 }
@@ -1076,6 +1158,9 @@ func (s *Store) GetAssignments() ([]map[string]interface{}, error) {
 				"role":         role,
 			})
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
@@ -1246,6 +1331,9 @@ func (s *Store) GetEventLogsHistory(filter models.LogFilter) ([]models.EventLogI
 			logs = append(logs, item)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if logs == nil {
 		logs = make([]models.EventLogItem, 0)
 	}
@@ -1263,7 +1351,9 @@ func (s *Store) GetTelemetry(printerID int, limit int) ([]map[string]interface{}
 	var result []map[string]interface{}
 	for rows.Next() {
 		var ts, count, ribbon, status, template string
-		rows.Scan(&ts, &count, &ribbon, &status, &template)
+		if err := rows.Scan(&ts, &count, &ribbon, &status, &template); err != nil {
+			return nil, err
+		}
 		result = append(result, map[string]interface{}{
 			"time":     ts,
 			"count":    count,
@@ -1271,6 +1361,9 @@ func (s *Store) GetTelemetry(printerID int, limit int) ([]map[string]interface{}
 			"status":   status,
 			"template": template,
 		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return result, nil
 }
@@ -1384,6 +1477,9 @@ func (s *Store) GetActiveTasks(lineID, printerID int) ([]map[string]interface{},
 				},
 			})
 		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	if result == nil {
 		result = make([]map[string]interface{}, 0)
@@ -1767,6 +1863,9 @@ func (s *Store) queryTaskCodesFromDB(db *sql.DB, taskID int) ([]CodeReportRow, e
 		}
 		result = append(result, row)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 
@@ -1838,6 +1937,9 @@ func (s *Store) queryCodesRangeFromDB(db *sql.DB, from, to time.Time, status str
 			row.PrintedAt, _ = time.Parse("2006-01-02 15:04:05", pTimeStr)
 		}
 		result = append(result, row)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return result, nil
 }

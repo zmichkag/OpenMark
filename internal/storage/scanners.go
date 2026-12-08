@@ -71,7 +71,7 @@ func (s *Store) GetScannersByLine(lineID int) ([]models.ScannerConfig, error) {
 func (s *Store) GetAllScanners() ([]models.ScannerConfig, error) {
 	return s.queryScanners(`
 		SELECT id, line_id, name, driver_type, address, COALESCE(port, 0), role,
-			target_device_id, settings_json, is_active, created_at, updated_at
+			target_device_id, settings_json, COALESCE(is_active, 0), created_at, updated_at
 		FROM line_scanners
 		ORDER BY line_id, id`)
 }
@@ -253,6 +253,9 @@ func (s *Store) GetTaskCodesDump(taskID int) ([]models.TaskCode, error) {
 		}
 		list = append(list, tc)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ошибка чтения выгрузки task_codes: %w", err)
+	}
 	if list == nil {
 		list = make([]models.TaskCode, 0)
 	}
@@ -281,6 +284,9 @@ func (s *Store) GetTaskScanReadsDump(taskID int) ([]models.ScannerRead, error) {
 			return nil, fmt.Errorf("ошибка сканирования scanner_reads: %w", err)
 		}
 		list = append(list, sr)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ошибка чтения выгрузки scanner_reads: %w", err)
 	}
 	if list == nil {
 		list = make([]models.ScannerRead, 0)

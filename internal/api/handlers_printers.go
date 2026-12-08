@@ -111,9 +111,30 @@ func (s *Server) handlePrintersAdd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var cfg models.PrinterConfig
-	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+	var req struct {
+		models.PrinterConfig
+		Unassign bool `json:"unassign"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		sendJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	cfg := req.PrinterConfig
+	if req.Unassign {
+		if cfg.ID <= 0 {
+			sendJSONError(w, http.StatusBadRequest, "Для снятия привязки нужен ID принтера")
+			return
+		}
+		id, err := s.store.SaveUnassignedPrinter(cfg)
+		if err != nil {
+			sendJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if s.manager != nil {
+			s.manager.RemovePrinter(int(id))
+		}
+		sendJSON(w, http.StatusOK, map[string]interface{}{"printer_id": id})
 		return
 	}
 

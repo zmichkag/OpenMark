@@ -523,6 +523,21 @@ func (pm *PrinterManager) GetPrinter(id int) Printer {
 	return pm.printers[id]
 }
 
+func (pm *PrinterManager) RemovePrinter(id int) {
+	pm.mu.Lock()
+	printer := pm.printers[id]
+	delete(pm.printers, id)
+	delete(pm.configs, id)
+	delete(pm.states, id)
+	pm.mu.Unlock()
+
+	if closer, ok := printer.(interface{ Close() error }); ok {
+		if err := closer.Close(); err != nil {
+			slog.Error("Ошибка закрытия отключённого принтера", "printer_id", id, "err", err)
+		}
+	}
+}
+
 func (pm *PrinterManager) CloseAll() error {
 	pm.mu.RLock()
 	printers := make([]Printer, 0, len(pm.printers))
@@ -644,11 +659,13 @@ func (pm *PrinterManager) BackgroundPoller(ctx context.Context, store *storage.S
 								}
 								if lastCode, pTime, errLast := store.GetLastPrintedCodeForPrinter(activeTaskID, cfg.ID); errLast == nil {
 									pm.mu.Lock()
-									st := pm.states[id]
-									st.LastPrintedCode = lastCode
-									st.LastPrintedAt = pTime
-									st.LastPrintedIndex = lastPrintedIdx
-									pm.states[id] = st
+									if pm.configs[id].IsActive {
+										st := pm.states[id]
+										st.LastPrintedCode = lastCode
+										st.LastPrintedAt = pTime
+										st.LastPrintedIndex = lastPrintedIdx
+										pm.states[id] = st
+									}
 									pm.mu.Unlock()
 								}
 							}
@@ -658,6 +675,10 @@ func (pm *PrinterManager) BackgroundPoller(ctx context.Context, store *storage.S
 			}
 
 			pm.mu.Lock()
+			if !pm.configs[id].IsActive {
+				pm.mu.Unlock()
+				continue
+			}
 			oldState := pm.states[id]
 			pID := id
 			var lIDPtr *int

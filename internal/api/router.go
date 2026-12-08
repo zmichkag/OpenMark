@@ -14,6 +14,7 @@ func (s *Server) InitRoutes() http.Handler {
 	// 2. Линии и привязки оборудования
 	mux.HandleFunc("/api/lines", s.handleLines)
 	mux.HandleFunc("/api/assignments", s.handleAssignments)
+	mux.HandleFunc("/api/settings/equipment", s.handleSettingsEquipment)
 
 	// 3. Управление парком принтеров
 	mux.HandleFunc("/api/printers", s.handlePrinters)
