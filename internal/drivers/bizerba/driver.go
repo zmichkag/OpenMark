@@ -15,13 +15,19 @@ const (
 	defaultRequestTimeout = 3 * time.Second
 	receivePollTimeout    = 200 * time.Millisecond
 	spontaneousQueue      = "DUSTBIN"
+	defaultSerialRegister = "GT03"
+	defaultCryptoRegister = "GT04"
 )
+
+type fieldAssignment struct {
+	register string
+	value    string
+}
 
 type queuedMark struct {
 	index  int
 	code   string
-	serial string
-	crypto string
+	fields []fieldAssignment
 }
 
 type sessionRequest struct {
@@ -65,6 +71,7 @@ type Driver struct {
 	prepared      *preparedSession
 	sessionErr    error
 	lastPrinted   int
+	lastSentGTIN  string
 	currentPLU    string
 	fields        map[string]string
 	lastPLURead   time.Time
@@ -88,9 +95,7 @@ type pw02Deduplicator struct {
 func newPW02Deduplicator() *pw02Deduplicator {
 	return &pw02Deduplicator{
 		seen: make(map[string]deduplicationEntry),
-		// Кольцевой счётчик PW02 на Bizerba оборачивается каждые 15 (GLP) или 31 (GLM-E) упаковок,
-		// поэтому окно дедупликации удерживаем коротким (1с), чтобы не отбрасывать живые упаковки.
-		ttl: 1 * time.Second,
+		ttl:  5 * time.Second,
 	}
 }
 
@@ -123,17 +128,21 @@ func NewWithProfile(_ string, _ int, device string, profile Profile) *Driver {
 }
 
 // newDriver создаёт драйвер с заданной фабрикой COM-соединений.
-// Отдельная фабрика позволяет проверять логику драйвера без настоящего оборудования.
 func newDriver(device string, factory connectionFactory) *Driver {
 	return newDriverWithProfile(device, factory, Profile{})
 }
 
 // newDriverWithProfile создаёт тестируемый драйвер с заданным профилем оборудования.
 func newDriverWithProfile(device string, factory connectionFactory, profile Profile) *Driver {
-	d := &Driver{device: strings.TrimSpace(device), timeout: defaultRequestTimeout,
+	d := &Driver{
+		device:        strings.TrimSpace(device),
+		timeout:       defaultRequestTimeout,
 		recordGXNET:   profile.RecordGXNET && profile.RecordResponse != nil,
 		capturePaused: true,
-		equipment:     configuredBizerbaEquipment(profile), lastPrinted: -1, fields: make(map[string]string)}
+		equipment:     configuredBizerbaEquipment(profile),
+		lastPrinted:   -1,
+		fields:        make(map[string]string),
+	}
 	if profile.RecordGXNET && profile.RecordResponse != nil {
 		baseFactory := factory
 		factory = func() (bcsConnection, error) {
@@ -141,19 +150,60 @@ func newDriverWithProfile(device string, factory connectionFactory, profile Prof
 			if err != nil {
 				return nil, err
 			}
-			return &recordingConnection{bcsConnection: conn, record: func(r Response) error {
-				d.mu.RLock()
-				paused := d.capturePaused || d.closed
-				d.mu.RUnlock()
-				if paused {
-					return nil
-				}
-				return profile.RecordResponse(r)
-			}, requests: make(map[string]gxnetRequest)}, nil
+			return &recordingConnection{
+				bcsConnection: conn,
+				record: func(r Response) error {
+					d.mu.RLock()
+					paused := d.capturePaused || d.closed
+					d.mu.RUnlock()
+					if paused {
+						return nil
+					}
+					return profile.RecordResponse(r)
+				},
+				requests: make(map[string]gxnetRequest),
+			}, nil
 		}
 	}
 	d.newConn = factory
 	return d
+}
+
+func (d *Driver) resolveMarkRegisters() (string, string) {
+	serialReg := strings.ToUpper(strings.TrimSpace(d.equipment.mapping.SerialField))
+	if serialReg == "" {
+		serialReg = defaultSerialRegister
+	}
+	cryptoReg := strings.ToUpper(strings.TrimSpace(d.equipment.mapping.CryptoField))
+	if cryptoReg == "" {
+		cryptoReg = defaultCryptoRegister
+	}
+	return serialReg, cryptoReg
+}
+
+func (d *Driver) activeMarkRegisters() []string {
+	serialReg, cryptoReg := d.resolveMarkRegisters()
+	if serialReg == cryptoReg {
+		return []string{serialReg}
+	}
+	return []string{serialReg, cryptoReg}
+}
+
+func (d *Driver) buildMarkAssignments(parsed *marking.ShortDataMatrix) []fieldAssignment {
+	serialReg, cryptoReg := d.resolveMarkRegisters()
+	serialValue := parsed.CountryCode + parsed.Serial
+	cryptoValue := "@1D93" + parsed.CryptoTail
+
+	if serialReg == cryptoReg {
+		return []fieldAssignment{
+			{register: serialReg, value: serialValue + cryptoValue},
+		}
+	}
+
+	return []fieldAssignment{
+		{register: serialReg, value: serialValue},
+		{register: cryptoReg, value: cryptoValue},
+	}
 }
 
 // withConnection выполняет одну операцию в коротком COM-сеансе без спонтанных сообщений.
@@ -161,19 +211,47 @@ func (d *Driver) withConnection(fn func(bcsConnection) error) error {
 	if d.device == "" {
 		return fmt.Errorf("не задано имя устройства Bizerba в BCS")
 	}
+
+	tWait := time.Now()
 	d.transientMu.Lock()
+	lockWait := time.Since(tWait)
 	defer d.transientMu.Unlock()
+
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+
+	tNew := time.Now()
 	conn, err := d.newConn()
+	newDur := time.Since(tNew)
 	if err != nil {
+		slog.Debug("Bizerba COM: newConn ошибка", "device", d.device, "lock_wait", lockWait, "new_dur", newDur, "err", err)
 		return err
 	}
-	defer conn.Close()
+
+	defer func() {
+		tClose := time.Now()
+		closeErr := conn.Close()
+		slog.Debug("Bizerba COM: Close", "device", d.device, "close_dur", time.Since(tClose), "err", closeErr)
+	}()
+
+	tOpen := time.Now()
 	if err := conn.Open(d.device, d.device, false); err != nil {
+		slog.Debug("Bizerba COM: Open ошибка", "device", d.device, "lock_wait", lockWait, "new_dur", newDur, "open_dur", time.Since(tOpen), "err", err)
 		return err
 	}
-	return fn(conn)
+	openDur := time.Since(tOpen)
+
+	tFn := time.Now()
+	err = fn(conn)
+	slog.Debug("Bizerba COM: withConnection",
+		"device", d.device,
+		"lock_wait", lockWait,
+		"new_dur", newDur,
+		"open_dur", openDur,
+		"fn_dur", time.Since(tFn),
+		"err", err,
+	)
+	return err
 }
 
 // sendWrite отправляет команду записи и проверяет статус, возвращённый BCS.
@@ -230,13 +308,11 @@ func (d *Driver) runCommand(fn func(bcsConnection) error) error {
 	return d.withConnection(fn)
 }
 
-// call передаёт произвольную операцию в поток активной COM-сессии.
 func (s *markSession) call(fn func(bcsConnection) error) error {
 	_, err := s.request(sessionRequest{kind: "call", call: fn})
 	return err
 }
 
-// request передаёт управляющий запрос в сессию и ожидает результат или её завершение.
 func (s *markSession) request(req sessionRequest) (int, error) {
 	req.resp = make(chan sessionResponse, 1)
 	select {
@@ -257,7 +333,6 @@ func (s *markSession) request(req sessionRequest) (int, error) {
 	}
 }
 
-// setError сохраняет последнюю ошибку сессии.
 func (s *markSession) setError(err error) {
 	if err == nil {
 		return
@@ -267,14 +342,12 @@ func (s *markSession) setError(err error) {
 	s.errMu.Unlock()
 }
 
-// failure возвращает сохранённую ошибку сессии.
 func (s *markSession) failure() error {
 	s.errMu.RLock()
 	defer s.errMu.RUnlock()
 	return s.err
 }
 
-// closedError возвращает причину аварийного завершения либо сообщение о закрытой сессии.
 func (s *markSession) closedError() error {
 	if err := s.failure(); err != nil {
 		return err
@@ -284,30 +357,39 @@ func (s *markSession) closedError() error {
 
 // SelectTemplate устанавливает на устройстве выбранный PLU и статические поля.
 func (d *Driver) SelectTemplate(plu string, fields map[string]string) error {
+	start := time.Now()
 	plu = strings.TrimSpace(plu)
 	if plu == "" {
 		return fmt.Errorf("не задан код PLU Bizerba")
 	}
+	slog.Debug("Bizerba: SelectTemplate старт", "device", d.device, "plu", plu, "fields_count", len(fields))
+
 	err := d.runCommand(func(conn bcsConnection) error {
+		tPLU := time.Now()
 		if loadErr := sendWrite(conn, "A!XV00|GL19|LX02", plu, d.timeout); loadErr != nil {
-			// Some GLPMax versions apply GL19 but report "Datensatz nicht vorhanden"
-			// for the LX02 screen refresh. Accept the operation only after reading
-			// the selected PLU back from the device.
 			response, verifyErr := executeQuery(conn, "A?GL19", "0", d.timeout)
 			loadedPLU, parseErr := ParseFieldResponse(response, "GL19")
 			if verifyErr != nil || parseErr != nil || loadedPLU != plu {
 				return fmt.Errorf("ошибка установки PLU Bizerba %q: %w", plu, loadErr)
 			}
-			slog.Warn("Bizerba загрузила PLU, но не выполнила обновление экрана", "device", d.device, "plu", plu, "err", loadErr)
+			slog.Warn("Bizerba загрузила PLU, но не выполнила обновление экрана", "device", d.device, "plu", plu, "dur", time.Since(tPLU), "err", loadErr)
+		} else {
+			slog.Debug("Bizerba: PLU установлен", "device", d.device, "plu", plu, "dur", time.Since(tPLU))
 		}
-		return d.updateStaticFieldsOn(conn, fields)
+
+		tFields := time.Now()
+		err := d.updateStaticFieldsOn(conn, fields)
+		slog.Debug("Bizerba: статические поля обновлены", "device", d.device, "dur", time.Since(tFields), "err", err)
+		return err
 	})
 	if err != nil {
+		slog.Error("Bizerba: SelectTemplate ошибка", "device", d.device, "plu", plu, "dur", time.Since(start), "err", err)
 		return err
 	}
 	d.mu.Lock()
 	d.currentPLU, d.fields, d.lastPLURead = plu, cloneFields(fields), time.Now()
 	d.mu.Unlock()
+	slog.Debug("Bizerba: SelectTemplate готово", "device", d.device, "plu", plu, "dur", time.Since(start))
 	return nil
 }
 
@@ -341,7 +423,6 @@ func (d *Driver) updateStaticFieldsOn(conn bcsConnection, fields map[string]stri
 		}
 
 		targetRegister := ""
-		// 1. Ищем в StaticMap (без учёта регистра)
 		for mapKey, mapReg := range d.equipment.mapping.StaticMap {
 			if strings.EqualFold(strings.TrimSpace(mapKey), strings.TrimSpace(key)) && strings.TrimSpace(mapReg) != "" {
 				targetRegister = strings.ToUpper(strings.TrimSpace(mapReg))
@@ -349,7 +430,6 @@ func (d *Driver) updateStaticFieldsOn(conn bcsConnection, fields map[string]stri
 			}
 		}
 
-		// 2. Fallback: если в StaticMap пусто, проверяем стандартные имена и прямые регистры
 		if targetRegister == "" {
 			lowerKey := strings.ToLower(strings.TrimSpace(key))
 			switch lowerKey {
@@ -372,7 +452,6 @@ func (d *Driver) updateStaticFieldsOn(conn bcsConnection, fields map[string]stri
 		}
 
 		formattedValue := val
-		// Регистры дат Bizerba: GL06 (Дата 1), GL07 (Дата 2), GL08 (Дата 3)
 		if targetRegister == "GL06" || targetRegister == "GL07" || targetRegister == "GL08" {
 			normDate, err := normalizeBizerbaDate(val)
 			if err != nil {
@@ -437,7 +516,6 @@ func ParseFieldResponse(response, expectedField string) (string, error) {
 }
 
 // GetStatus проверяет доступность устройства чтением общего состояния PL03.
-// Проверка не зависит от того, выбран ли на машине PLU и существует ли его текст.
 func (d *Driver) GetStatus() (string, error) {
 	var response string
 	err := d.runCommand(func(conn bcsConnection) error {
@@ -475,6 +553,7 @@ func (d *Driver) InitSession(_ string, maxQueue int, staticFields map[string]str
 	}
 	d.mu.Lock()
 	d.lastPrinted = -1
+	d.lastSentGTIN = ""
 	d.sessionErr = nil
 	d.capturePaused = false
 	d.prepared = &preparedSession{capacity: maxQueue, staticFields: cloneFields(staticFields)}
@@ -486,8 +565,6 @@ func (d *Driver) InitSession(_ string, maxQueue int, staticFields map[string]str
 }
 
 // startPreparedSession запускается очередью Bizerba после поступления списка марок.
-// Благодаря отложенному запуску /task/create не захватывает спонтанный COM-клиент
-// и не открывает канал E до первого успешного /task/append.
 func (d *Driver) startPreparedSession() error {
 	d.startMu.Lock()
 	defer d.startMu.Unlock()
@@ -544,12 +621,6 @@ func (d *Driver) startPreparedSession() error {
 }
 
 // runSession обслуживает очередь марок в одном закреплённом COM-потоке.
-// Двухфазный цикл конвейера Bizerba:
-//
-//	Фаза 1 (PW05 / PSV_PCK): упаковка прошла взвешивание и захватила текущий код из GT03/GT04
-//	  в буфер печати контроллера — переносим марку в inFlight[handle] и немедленно грузим следующую.
-//	Фаза 2 (PV01/PV04/PV05 / PSV_DATA): аппликатор нанёс этикетку — подтверждаем марку из
-//	  inFlight[PW02], сохраняем вес PD00 и обновляем lastPrinted.
 func (d *Driver) runSession(s *markSession, capacity int, staticFields map[string]string) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -584,70 +655,32 @@ func (d *Driver) runSession(s *markSession, capacity int, staticFields map[strin
 	defer conn.Close()
 
 	var pending []queuedMark
-	var loaded *queuedMark
-	inFlight := make(map[string]queuedMark)
-	var inFlightOrder []string
+	var active *queuedMark
 	dedup := newPW02Deduplicator()
-
-	serialReg := d.equipment.mapping.SerialField
-	if serialReg == "" {
-		serialReg = "GT03"
-	}
-	cryptoReg := d.equipment.mapping.CryptoField
-	if cryptoReg == "" {
-		cryptoReg = "GT04"
-	}
+	markRegisters := d.activeMarkRegisters()
 
 	clearMarkFields := func() error {
-		if err := sendWrite(conn, "A!"+serialReg, "", d.timeout); err != nil {
-			return fmt.Errorf("ошибка очистки поля Bizerba %s: %w", serialReg, err)
-		}
-		if err := sendWrite(conn, "A!"+cryptoReg, "", d.timeout); err != nil {
-			return fmt.Errorf("ошибка очистки поля Bizerba %s: %w", cryptoReg, err)
+		for _, reg := range markRegisters {
+			if err := sendWrite(conn, "A!"+reg, "", d.timeout); err != nil {
+				return fmt.Errorf("ошибка очистки поля Bizerba %s: %w", reg, err)
+			}
 		}
 		return nil
 	}
 
 	installNext := func() error {
-		if loaded != nil || len(pending) == 0 {
+		if active != nil || len(pending) == 0 {
 			return nil
 		}
 		next := pending[0]
 		pending = pending[1:]
-		if err := sendWrite(conn, "A!"+serialReg, next.serial, d.timeout); err != nil {
-			return fmt.Errorf("ошибка установки поля Bizerba %s: %w", serialReg, err)
-		}
-		if err := sendWrite(conn, "A!"+cryptoReg, next.crypto, d.timeout); err != nil {
-			return fmt.Errorf("ошибка установки поля Bizerba %s: %w", cryptoReg, err)
-		}
-		loaded = &next
-		return nil
-	}
-
-	removeInFlight := func(handle string) {
-		delete(inFlight, handle)
-		for idx, h := range inFlightOrder {
-			if h == handle {
-				inFlightOrder = append(inFlightOrder[:idx], inFlightOrder[idx+1:]...)
-				break
+		for _, assignment := range next.fields {
+			if err := sendWrite(conn, "A!"+assignment.register, assignment.value, d.timeout); err != nil {
+				return fmt.Errorf("ошибка установки поля Bizerba %s: %w", assignment.register, err)
 			}
 		}
-	}
-
-	usedSlots := func() int {
-		used := len(pending) + len(inFlight)
-		if loaded != nil {
-			used++
-		}
-		return used
-	}
-
-	resetQueueState := func() {
-		dedup.reset()
-		loaded = nil
-		pending = nil
-		inFlight = make(map[string]queuedMark)
-		inFlightOrder = nil
+		active = &next
+		return nil
 	}
 
 	for {
@@ -661,7 +694,11 @@ func (d *Driver) runSession(s *markSession, capacity int, staticFields map[strin
 						req.resp <- sessionResponse{err: fmt.Errorf("сессия передачи марок Bizerba не инициализирована")}
 						continue
 					}
-					free := capacity - usedSlots()
+					used := len(pending)
+					if active != nil {
+						used++
+					}
+					free := capacity - used
 					if free < len(req.marks) {
 						req.resp <- sessionResponse{err: fmt.Errorf("в очереди Bizerba свободно место для %d из %d марок", free, len(req.marks))}
 						continue
@@ -675,18 +712,22 @@ func (d *Driver) runSession(s *markSession, capacity int, staticFields map[strin
 						return
 					}
 				case "free":
-					req.resp <- sessionResponse{value: capacity - usedSlots()}
+					used := len(pending)
+					if active != nil {
+						used++
+					}
+					req.resp <- sessionResponse{value: capacity - used}
 				case "call":
 					req.resp <- sessionResponse{err: req.call(conn)}
 				case "prepare":
-					resetQueueState()
+					dedup.reset()
 					err := d.updateStaticFieldsOn(conn, req.prepared.staticFields)
 					if err == nil {
 						capacity = req.prepared.capacity
 					}
 					req.resp <- sessionResponse{err: err}
 				case "stop", "close":
-					resetQueueState()
+					dedup.reset()
 					_ = clearMarkFields()
 					err := sendWrite(conn, "A!GWC3", "0", d.timeout)
 					req.resp <- sessionResponse{err: err}
@@ -710,59 +751,17 @@ func (d *Driver) runSession(s *markSession, capacity int, staticFields map[strin
 		}
 
 		if status == bcsStatusTimeout {
-			if loaded == nil && len(inFlight) == 0 {
+			if active == nil {
 				time.Sleep(10 * time.Millisecond)
 			}
 			continue
 		}
 
-		// Фаза 1: PW05 (PSV_PCK) — упаковка прошла взвешивание и забрала текущий код из GT03/GT04.
-		// Немедленно фиксируем привязку handle -> марка в inFlight и грузим следующую марку на устройство,
-		// не дожидаясь доезда упаковки до аппликатора (PV04).
 		if hasField(payload, "PW05") {
-			handle, hasHandle := bizerbaFieldValue(payload, "PW05")
-			handle = strings.TrimSpace(handle)
-			if !hasHandle || handle == "" {
-				slog.Warn("Bizerba: PW05 без корректного номера упаковки пропущен", "packet", payload)
-				continue
-			}
-			if loaded == nil {
-				slog.Debug("Bizerba: PW05 получен при пустых регистрах GT03/GT04", "handle", handle, "packet", payload)
-				continue
-			}
-
-			if _, exists := inFlight[handle]; exists {
-				slog.Warn("Bizerba: перезапись неподтверждённой записи inFlight при повторном PW05", "handle", handle)
-				removeInFlight(handle)
-			}
-			inFlight[handle] = *loaded
-			inFlightOrder = append(inFlightOrder, handle)
-			loaded = nil
-
-			if err := installNext(); err != nil {
-				s.setError(err)
-				_ = sendWrite(conn, "A!GWC3", "0", d.timeout)
-				return
-			}
-			// Если очередь pending исчерпана, сразу очищаем GT03/GT04: текущая марка уже захвачена
-			// контроллером Bizerba по PW05, очистка защищает от печати дубля при холостом проходе.
-			if loaded == nil && len(pending) == 0 {
-				if err := clearMarkFields(); err != nil {
-					slog.Warn("Не удалось очистить поля марки после захвата последней марки по PW05", "err", err)
-				}
-			}
+			slog.Debug("Bizerba: получено сервисное сообщение PW05 (пропуск)", "packet", payload)
 			continue
 		}
 
-		// PW07 — отмена/сброс цикла упаковки на Bizerba; оставляем запись в inFlight до возможного PV05,
-		// чтобы сохранить синхронизацию при последующем завершении цикла.
-		if hasField(payload, "PW07") {
-			handle, _ := bizerbaFieldValue(payload, "PW07")
-			slog.Debug("Bizerba: получен сигнал отмены/сброса PW07", "handle", strings.TrimSpace(handle), "packet", payload)
-			continue
-		}
-
-		// Фаза 2: PV01 / PV04 / PV05 (PSV_DATA) — подтверждение аппликации/печати и фиксация веса.
 		msgType := ""
 		switch {
 		case hasField(payload, "PV01"):
@@ -775,7 +774,7 @@ func (d *Driver) runSession(s *markSession, capacity int, staticFields map[strin
 			continue
 		}
 
-		if len(inFlight) == 0 && loaded == nil {
+		if active == nil {
 			continue
 		}
 
@@ -787,22 +786,8 @@ func (d *Driver) runSession(s *markSession, capacity int, staticFields map[strin
 		}
 
 		if !dedup.shouldProcess(handle, msgType, time.Now()) {
-			slog.Debug("Bizerba: повторное сообщение для PW02 в окне дедупликации пропущено", "handle", handle, "type", msgType)
+			slog.Debug("Bizerba: повторное сообщение для PW02 в окне 5с пропущено", "handle", handle, "type", msgType)
 			continue
-		}
-
-		mark, matchedInFlight := inFlight[handle]
-		fallbackFromLoaded := false
-		if !matchedInFlight {
-			// Fallback для режимов без предварительного PW05 (например, одиночная ручная печать на GLP):
-			// если inFlight пуст, но марка загружена в loaded, подтверждаем её напрямую.
-			if len(inFlight) == 0 && loaded != nil {
-				mark = *loaded
-				fallbackFromLoaded = true
-			} else {
-				slog.Warn("Bizerba: получен PV-отчёт для неизвестного PW02 (пропуск)", "handle", handle, "type", msgType, "packet", payload)
-				continue
-			}
 		}
 
 		weight := ""
@@ -823,123 +808,41 @@ func (d *Driver) runSession(s *markSession, capacity int, staticFields map[strin
 			weight = "0"
 		}
 
-		if matchedInFlight {
-			removeInFlight(handle)
-		} else if fallbackFromLoaded {
-			loaded = nil
-		}
-
 		if weight != "" && d.equipment.recordWeight != nil {
-			if err := d.equipment.recordWeight(mark.index, mark.code, weight); err != nil {
-				slog.Error("Не удалось сохранить вес напечатанной марки", "mark", mark.code, "weight", weight, "err", err)
+			if err := d.equipment.recordWeight(active.index, active.code, weight); err != nil {
+				slog.Error("Не удалось сохранить вес напечатанной марки", "mark", active.code, "weight", weight, "err", err)
 			}
 		}
 
 		d.mu.Lock()
-		if mark.index > d.lastPrinted {
-			d.lastPrinted = mark.index
-		}
+		d.lastPrinted = active.index
 		d.mu.Unlock()
+		active = nil
 
-		if fallbackFromLoaded {
-			if err := installNext(); err != nil {
-				s.setError(err)
-				_ = sendWrite(conn, "A!GWC3", "0", d.timeout)
-				return
+		if err := installNext(); err != nil {
+			s.setError(err)
+			_ = sendWrite(conn, "A!GWC3", "0", d.timeout)
+			return
+		}
+
+		if active == nil && len(pending) == 0 {
+			if err := clearMarkFields(); err != nil {
+				slog.Warn("Не удалось очистить поля марки в конце очереди Bizerba", "err", err)
 			}
-			if loaded == nil && len(pending) == 0 {
-				if err := clearMarkFields(); err != nil {
-					slog.Warn("Не удалось очистить поля марки в конце очереди Bizerba", "err", err)
-				}
-			}
 		}
 	}
 }
 
-// parseGxNetPacket разбирает пакет Bizerba в обоих форматах:
-//  1. Табличный (Old: Header - Data): "!PV04|PW02|GW09|GL19|PD00|PD04|LX02 5|2|3840|KG|-3|1000|KG|-3|1000"
-//  2. Парный (New: HeaderData):     "A!PV01|PW02|6|PW00|0|GW09|2|GL16|0|PD00|KG;-3;200|LX02"
-func parseGxNetPacket(packet string) (fields map[string]string, hasHeader map[string]bool) {
-	fields = make(map[string]string)
-	hasHeader = make(map[string]bool)
-
-	trimmed := strings.TrimSpace(packet)
-	if trimmed == "" {
-		return fields, hasHeader
-	}
-
-	if spaceIdx := strings.IndexByte(trimmed, ' '); spaceIdx > 0 {
-		headerPart := trimmed[:spaceIdx]
-		dataPart := strings.TrimSpace(trimmed[spaceIdx+1:])
-		if strings.Contains(headerPart, "|") && strings.Contains(dataPart, "|") {
-			headers := strings.Split(headerPart, "|")
-			values := strings.Split(dataPart, "|")
-			valIdx := 0
-			for _, rawH := range headers {
-				h := normalizeFieldName(rawH)
-				if h == "" {
-					continue
-				}
-				hasHeader[h] = true
-				if strings.HasPrefix(h, "PV") || strings.HasPrefix(h, "LX") || strings.HasPrefix(h, "XV") {
-					continue
-				}
-				if valIdx >= len(values) {
-					break
-				}
-				if isTripletField(h) && valIdx+2 < len(values) {
-					fields[h] = strings.TrimSpace(values[valIdx]) + ";" +
-						strings.TrimSpace(values[valIdx+1]) + ";" +
-						strings.TrimSpace(values[valIdx+2])
-					valIdx += 3
-				} else {
-					fields[h] = strings.TrimSpace(values[valIdx])
-					valIdx++
-				}
-			}
-			return fields, hasHeader
-		}
-	}
-
-	parts := strings.Split(trimmed, "|")
-	for i, part := range parts {
-		name := normalizeFieldName(part)
-		if name == "" {
-			continue
-		}
-		hasHeader[name] = true
-		if i+1 < len(parts) {
-			fields[name] = strings.TrimSpace(parts[i+1])
-		}
-	}
-	return fields, hasHeader
-}
-
-func normalizeFieldName(raw string) string {
-	s := strings.TrimSpace(raw)
-	s = strings.TrimPrefix(s, "A!")
-	s = strings.TrimPrefix(s, "A?")
-	s = strings.TrimPrefix(s, "!")
-	s = strings.TrimPrefix(s, "?")
-	return s
-}
-
-func isTripletField(field string) bool {
-	switch field {
-	case "PD00", "PD01", "PD02", "PD03", "PD04", "PD05", "PD06", "PD07", "PD08", "PD09":
-		return true
-	default:
-		return false
-	}
-}
-
-// hasField проверяет наличие поля в пакете протокола Bizerba.
 func hasField(packet, field string) bool {
-	_, hasHeader := parseGxNetPacket(packet)
-	return hasHeader[normalizeFieldName(field)]
+	for _, part := range strings.Split(packet, "|") {
+		part = strings.TrimSpace(part)
+		if part == field || strings.TrimPrefix(strings.TrimPrefix(part, "A!"), "A?") == field {
+			return true
+		}
+	}
+	return false
 }
 
-// bizerbaWeight извлекает PD00 и преобразует представление «KG;степень;целое» в килограммы.
 func bizerbaWeight(packet string) (string, error) {
 	raw, ok := bizerbaFieldValue(packet, "PD00")
 	if !ok || raw == "" {
@@ -966,14 +869,17 @@ func bizerbaWeight(packet string) (string, error) {
 	return weight, nil
 }
 
-// bizerbaFieldValue возвращает значение, следующее за именем поля в пакете Bizerba.
 func bizerbaFieldValue(packet, field string) (string, bool) {
-	fields, _ := parseGxNetPacket(packet)
-	val, ok := fields[normalizeFieldName(field)]
-	return val, ok && val != ""
+	parts := strings.Split(packet, "|")
+	for i, part := range parts {
+		name := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(part), "A!"), "A?")
+		if name == field && i+1 < len(parts) {
+			return strings.TrimSpace(parts[i+1]), true
+		}
+	}
+	return "", false
 }
 
-// formatScaledInteger форматирует целое с десятичной степенью без потери точности.
 func formatScaledInteger(value string, exponent int) (string, error) {
 	negative := strings.HasPrefix(value, "-")
 	digits := strings.TrimPrefix(strings.TrimPrefix(value, "-"), "+")
@@ -1011,7 +917,7 @@ func (d *Driver) PrintBatchIndexed(_ string, startIndex int, codes []string) (in
 		}
 
 		if i == 0 {
-			activeGTIN = parsed.GTIN // 14 цифр GTIN из первой марки
+			activeGTIN = parsed.GTIN
 		} else if parsed.GTIN != activeGTIN {
 			return 0, fmt.Errorf("в партии обнаружен чужой GTIN на марке #%d: %s (ожидался %s)", i, parsed.GTIN, activeGTIN)
 		}
@@ -1019,13 +925,12 @@ func (d *Driver) PrintBatchIndexed(_ string, startIndex int, codes []string) (in
 		marks = append(marks, queuedMark{
 			index:  startIndex + i,
 			code:   parsed.ToDBFormat(),
-			serial: parsed.CountryCode + parsed.Serial,
-			crypto: "@1D93" + parsed.CryptoTail,
+			fields: d.buildMarkAssignments(parsed),
 		})
 	}
 
-	// Если задан gtin_field (ШК2) — перед стартом отправляем туда чистый GTIN марки
 	gtinReg := strings.ToUpper(strings.TrimSpace(d.equipment.mapping.GTINField))
+	gtinQueuedInPrepared := false
 	if gtinReg != "" && activeGTIN != "" {
 		d.mu.Lock()
 		if d.prepared != nil {
@@ -1033,6 +938,8 @@ func (d *Driver) PrintBatchIndexed(_ string, startIndex int, codes []string) (in
 				d.prepared.staticFields = make(map[string]string)
 			}
 			d.prepared.staticFields[gtinReg] = activeGTIN
+			d.lastSentGTIN = activeGTIN
+			gtinQueuedInPrepared = true
 		}
 		d.mu.Unlock()
 	}
@@ -1043,6 +950,7 @@ func (d *Driver) PrintBatchIndexed(_ string, startIndex int, codes []string) (in
 
 	d.mu.RLock()
 	s := d.session
+	lastGTIN := d.lastSentGTIN
 	d.mu.RUnlock()
 	if s == nil {
 		d.mu.RLock()
@@ -1054,10 +962,22 @@ func (d *Driver) PrintBatchIndexed(_ string, startIndex int, codes []string) (in
 		return 0, fmt.Errorf("сессия передачи марок Bizerba не инициализирована")
 	}
 
+	// Если сессия уже была запущена (например, через GetBufferFreeSpace),
+	// отправляем GTIN в активную сессию напрямую до постановки марок в очередь.
+	if gtinReg != "" && activeGTIN != "" && !gtinQueuedInPrepared && lastGTIN != activeGTIN {
+		if err := s.call(func(conn bcsConnection) error {
+			return sendWrite(conn, "A!"+gtinReg, activeGTIN, d.timeout)
+		}); err != nil {
+			return 0, fmt.Errorf("ошибка установки GTIN в регистр Bizerba %s: %w", gtinReg, err)
+		}
+		d.mu.Lock()
+		d.lastSentGTIN = activeGTIN
+		d.mu.Unlock()
+	}
+
 	return s.request(sessionRequest{kind: "enqueue", marks: marks})
 }
 
-// stopSession закрывает канал E и завершает постоянный COM-сеанс.
 func (d *Driver) stopSession() error {
 	d.mu.RLock()
 	s := d.session
@@ -1066,6 +986,7 @@ func (d *Driver) stopSession() error {
 		d.mu.Lock()
 		err := d.sessionErr
 		d.sessionErr = nil
+		d.lastSentGTIN = ""
 		d.mu.Unlock()
 		return err
 	}
@@ -1075,11 +996,11 @@ func (d *Driver) stopSession() error {
 	if d.session == s {
 		d.session = nil
 	}
+	d.lastSentGTIN = ""
 	d.mu.Unlock()
 	return err
 }
 
-// Close освобождает ресурсы активной или подготовленной сессии.
 func (d *Driver) Close() error {
 	d.startMu.Lock()
 	defer d.startMu.Unlock()
@@ -1100,10 +1021,8 @@ func (d *Driver) Close() error {
 	return err
 }
 
-// ClearQueue отменяет подготовленную очередь либо закрывает активную сессию марок.
 func (d *Driver) ClearQueue() error { return d.clearSession() }
 
-// clearSession удаляет отложенную конфигурацию и останавливает активную сессию.
 func (d *Driver) clearSession() error {
 	d.startMu.Lock()
 	defer d.startMu.Unlock()
@@ -1114,7 +1033,6 @@ func (d *Driver) clearSession() error {
 	return d.stopSession()
 }
 
-// GetBufferFreeSpace запускает подготовленную сессию и возвращает свободное место очереди.
 func (d *Driver) GetBufferFreeSpace() (int, error) {
 	if err := d.startPreparedSession(); err != nil {
 		return 0, err
@@ -1131,14 +1049,12 @@ func (d *Driver) GetBufferFreeSpace() (int, error) {
 	return s.request(sessionRequest{kind: "free"})
 }
 
-// GetLastPrintedIndex возвращает индекс последней марки, подтверждённой пакетом PV01, PV04 или PV05.
 func (d *Driver) GetLastPrintedIndex() (int, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.lastPrinted, nil
 }
 
-// GetTemplates возвращает текущий PLU как доступный шаблон устройства.
 func (d *Driver) GetTemplates() ([]string, error) {
 	plu, err := d.GetCurrentTemplate()
 	if err != nil {
@@ -1147,24 +1063,15 @@ func (d *Driver) GetTemplates() ([]string, error) {
 	return []string{plu}, nil
 }
 
-// GetTemplateFields возвращает поля, поддерживаемые драйвером Bizerba.
 func (d *Driver) GetTemplateFields(string) ([]string, error) {
 	return []string{"date", "brigade", "DATAMATRIX"}, nil
 }
 
-// GetRemainingRibbon возвращает заглушку: BCS-драйвер пока не читает остаток ленты.
-func (d *Driver) GetRemainingRibbon() (string, error) { return "N/A", nil }
-
-// GetQueueCapacity возвращает заглушку: физическая ёмкость очереди устройством не сообщается.
+func (d *Driver) GetRemainingRibbon() (string, error)     { return "N/A", nil }
 func (d *Driver) GetQueueCapacity(string) (string, error) { return "0", nil }
+func (d *Driver) GetPrintSpeed() (string, error)          { return "N/A", nil }
+func (d *Driver) GetCurrentPrintCount() (string, error)   { return "N/A", nil }
 
-// GetPrintSpeed возвращает заглушку: скорость печати через BCS пока не читается.
-func (d *Driver) GetPrintSpeed() (string, error) { return "N/A", nil }
-
-// GetCurrentPrintCount возвращает заглушку: количество определяется по пакетам PV01/PV04/PV05.
-func (d *Driver) GetCurrentPrintCount() (string, error) { return "N/A", nil }
-
-// firstField ищет первое непустое значение по одному из допустимых имён поля.
 func firstField(fields map[string]string, names ...string) string {
 	for key, value := range fields {
 		for _, name := range names {
@@ -1176,28 +1083,24 @@ func firstField(fields map[string]string, names ...string) string {
 	return ""
 }
 
-// normalizeBizerbaDate преобразует поддерживаемые представления даты в формат ddMMyy.
 func normalizeBizerbaDate(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
 		return "", fmt.Errorf("пустая дата")
 	}
 
-	// Если уже ddMMyy (6 цифр)
 	if len(value) == 6 {
 		if _, err := time.Parse("020106", value); err == nil {
 			return value, nil
 		}
 	}
 
-	// Если yyyyMMdd (8 цифр, частый формат 1С)
 	if len(value) == 8 {
 		if parsed, err := time.Parse("20060102", value); err == nil {
 			return parsed.Format("020106"), nil
 		}
 	}
 
-	// Отрезаем время, если 1С прислала "2026-11-12T08:00:00" или "12.11.2026 00:00:00"
 	datePart := value
 	if idx := strings.IndexAny(value, " T"); idx != -1 {
 		datePart = value[:idx]
@@ -1212,7 +1115,6 @@ func normalizeBizerbaDate(value string) (string, error) {
 	return "", fmt.Errorf("неподдерживаемый формат даты Bizerba %q", value)
 }
 
-// cloneFields создаёт независимую копию набора статических полей.
 func cloneFields(fields map[string]string) map[string]string {
 	result := make(map[string]string, len(fields))
 	for key, value := range fields {
@@ -1221,8 +1123,6 @@ func cloneFields(fields map[string]string) map[string]string {
 	return result
 }
 
-// GetTotalPrints удовлетворяет контракту core.Printer для снятия показаний одометра.
-// Для Bizerba возвращает индекс последней подтверждённой марки либо 0.
 func (d *Driver) GetTotalPrints() (int64, error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()

@@ -3,6 +3,7 @@ package bizerba
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"rovnoMark/internal/models"
 	"time"
 )
@@ -18,12 +19,28 @@ func CreateDriver(cfg models.PrinterConfig, store WeightStore) *Driver {
 	var bSettings Config
 
 	if len(cfg.Settings) > 0 {
-		_ = json.Unmarshal(cfg.Settings, &bSettings)
+		if err := json.Unmarshal(cfg.Settings, &bSettings); err != nil {
+			slog.Error("Bizerba: ошибка парсинга settings_json, применены настройки по умолчанию",
+				"printer_id", cfg.ID,
+				"printer", cfg.Name,
+				"err", err,
+			)
+		}
 	}
 
 	if bSettings.BCSDevice == "" {
 		bSettings.BCSDevice = "GLPMax"
 	}
+
+	slog.Debug("Bizerba: инициализация драйвера",
+		"printer_id", cfg.ID,
+		"printer", cfg.Name,
+		"bcs_device", bSettings.BCSDevice,
+		"serial_field", bSettings.Mapping.SerialField,
+		"crypto_field", bSettings.Mapping.CryptoField,
+		"gtin_field", bSettings.Mapping.GTINField,
+		"static_map_keys", len(bSettings.Mapping.StaticMap),
+	)
 
 	profile := Profile{
 		Mode:          MarkingMode(bSettings.Mode),

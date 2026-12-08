@@ -179,7 +179,7 @@ func TestMarkSessionOpensEAdvancesOnPV01AndClosesE(t *testing.T) {
 	if first.mark != "0104620031245728215?NFCZ<GS>93SwuV" || first.weight != "0.200" {
 		t.Fatalf("first recorded value = %#v", first)
 	}
-	fake.spontaneous <- "A!PV01|PW02|6|PW00|0|GW09|2|GL16|0|PD00|KG;-3;200|LX02"
+	fake.spontaneous <- "A!PV01|PW02|7|PW00|0|GW09|2|GL16|0|PD00|KG;-3;200|LX02"
 	waitForSend(t, fake, fakeSend{"A!GT03", ""})
 	waitForSend(t, fake, fakeSend{"A!GT04", ""})
 	second := <-recorded
@@ -211,6 +211,39 @@ func TestMarkSessionOpensEAdvancesOnPV01AndClosesE(t *testing.T) {
 	if closed != 1 {
 		t.Fatalf("Close count = %d, want 1", closed)
 	}
+}
+
+func TestCustomMappingAndGTINAfterGetBufferFreeSpace(t *testing.T) {
+	fake := newFakeConnection()
+	driver := newDriverWithProfile("GLPMax", func() (bcsConnection, error) { return fake, nil }, Profile{
+		Mapping: FieldMapping{
+			SerialField: "GT10",
+			CryptoField: "GT11",
+			GTINField:   "GT22",
+		},
+	})
+
+	if err := driver.InitSession("DATAMATRIX", 10, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Имитируем порядок вызовов в RunBizerbaFastPumper: сначала GetBufferFreeSpace, затем PrintBatchIndexed
+	if _, err := driver.GetBufferFreeSpace(); err != nil {
+		t.Fatal(err)
+	}
+	codes := []string{"0104620031245728215?NFCZ<GS>93SwuV"}
+	if _, err := driver.PrintBatchIndexed("DATAMATRIX", 1, codes); err != nil {
+		t.Fatal(err)
+	}
+
+	waitForSend(t, fake, fakeSend{"A!GT22", "04620031245728"})
+	waitForSend(t, fake, fakeSend{"A!GT10", "5?NFCZ"})
+	waitForSend(t, fake, fakeSend{"A!GT11", "@1D93SwuV"})
+
+	if err := driver.ClearQueue(); err != nil {
+		t.Fatal(err)
+	}
+	waitForSend(t, fake, fakeSend{"A!GT10", ""})
+	waitForSend(t, fake, fakeSend{"A!GT11", ""})
 }
 
 func TestBizerbaWeight(t *testing.T) {

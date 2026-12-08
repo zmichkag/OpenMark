@@ -4,6 +4,7 @@ package bizerba
 
 import (
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/go-ole/go-ole"
@@ -40,19 +41,23 @@ func newBCSConnection() (bcsConnection, error) {
 }
 
 func (c *comConnection) Open(identity, device string, spontaneous bool) error {
+	start := time.Now()
 	spontaneousValue := int16(0)
 	if spontaneous {
 		spontaneousValue = 1
 	}
 	result, err := oleutil.CallMethod(c.dispatch, "Open", identity, device, spontaneousValue, int16(0), int16(0))
 	if err != nil {
+		slog.Debug("BCS COM Open ошибка", "device", device, "spontaneous", spontaneous, "dur", time.Since(start), "err", err)
 		return fmt.Errorf("ошибка вызова BCS Open(%q): %w", device, err)
 	}
 	defer result.Clear()
 	if code := int(result.Val); code != 0 {
+		slog.Debug("BCS COM Open код ошибки", "device", device, "code", code, "dur", time.Since(start))
 		return fmt.Errorf("BCS Open(%q): получен код %d", device, code)
 	}
 	c.opened = true
+	slog.Debug("BCS COM Open OK", "device", device, "spontaneous", spontaneous, "dur", time.Since(start))
 	return nil
 }
 
@@ -80,6 +85,7 @@ func (c *comConnection) ReceiveOne(queue string, timeout time.Duration) (string,
 
 func (c *comConnection) Close() error {
 	var closeErr error
+	tClose := time.Now()
 	if c.opened && c.dispatch != nil {
 		result, err := oleutil.CallMethod(c.dispatch, "Close")
 		if err != nil {
@@ -89,7 +95,11 @@ func (c *comConnection) Close() error {
 		}
 		c.opened = false
 	}
+	closeCallDur := time.Since(tClose)
+
+	tRel := time.Now()
 	c.release()
+	slog.Debug("BCS COM Close", "close_call_dur", closeCallDur, "release_dur", time.Since(tRel), "err", closeErr)
 	return closeErr
 }
 
