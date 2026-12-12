@@ -2,14 +2,10 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"errors"
-	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"rovnoMark/internal/models"
-	"strings"
 	"time"
 )
 
@@ -49,26 +45,10 @@ func (s *Store) scannerShardLocked() string {
 	return "codes_" + s.curMonth + ".db"
 }
 
-func (s *Store) openDuplicateShard(shard, mode string) (*sql.DB, error) {
-	if filepath.Base(shard) != shard || shard == "" {
-		return nil, fmt.Errorf("некорректное имя файла журнала")
-	}
-	path, err := filepath.Abs(filepath.Join(s.dataDir, shard))
-	if err != nil {
-		return nil, err
-	}
-	path = filepath.ToSlash(path)
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + "&_pragma=busy_timeout(75)"}
-	return sql.Open("sqlite", uri.String())
-}
-
 // RecordDuplicate повторяет запись при блокировке с тем же ID в том же файле.
 // Отдельное соединение с коротким busy_timeout не занимает пул печати.
 func (s *Store) RecordDuplicate(shard string, event models.DuplicateEvent) error {
-	db, err := s.openDuplicateShard(shard, "rw")
+	db, err := s.openCodesShard(shard, "rw")
 	if err != nil {
 		return err
 	}
@@ -122,7 +102,7 @@ func (s *Store) GetDuplicateJournal(ctx context.Context, filter DuplicateFilter)
 		shard = "codes_" + month.Format("2006_01") + ".db"
 	}
 	result := DuplicateJournal{Shard: shard, Events: []models.DuplicateEvent{}}
-	db, err := s.openDuplicateShard(shard, "ro")
+	db, err := s.openCodesShard(shard, "ro")
 	if err != nil {
 		return result, err
 	}

@@ -52,7 +52,7 @@ func TestAppendAPIValidatesMarkingCodes(t *testing.T) {
 			if tt.status == http.StatusUnprocessableEntity && !strings.Contains(rec.Body.String(), "индексе 1") {
 				t.Fatalf("ошибка не указывает на второй код: %s", rec.Body)
 			}
-			stored, err := store.GetTaskCodesDump(int(taskID))
+			stored, err := store.GetTaskCodesDump(t.Context(), int(taskID))
 			if err != nil || len(stored) != tt.storedSize {
 				t.Fatalf("сохранено %d кодов вместо %d, ошибка: %v", len(stored), tt.storedSize, err)
 			}

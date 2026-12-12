@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"rovnoMark/internal/core"
 	"rovnoMark/internal/drivers/scanners"
@@ -99,6 +100,44 @@ func (s *Server) handleScannerReads(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sendJSON(w, http.StatusOK, reads)
+}
+
+func (s *Server) handleScansFeed(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		sendJSONError(w, http.StatusMethodNotAllowed, "Разрешен только метод GET")
+		return
+	}
+	query := r.URL.Query()
+	var afterID int64
+	if raw := query.Get("after_id"); raw != "" {
+		var err error
+		afterID, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || afterID < 0 {
+			sendJSONError(w, http.StatusBadRequest, "Некорректный after_id")
+			return
+		}
+	}
+	limit := 100
+	if raw := query.Get("limit"); raw != "" {
+		var err error
+		limit, err = strconv.Atoi(raw)
+		if err != nil || limit < 1 || limit > 500 {
+			sendJSONError(w, http.StatusBadRequest, "limit должен быть от 1 до 500")
+			return
+		}
+	}
+	feed, err := s.store.GetScansFeed(r.Context(), query.Get("after_shard"), afterID, limit)
+	if errors.Is(err, storage.ErrInvalidScansFeedShard) {
+		sendJSONError(w, http.StatusBadRequest, "Некорректный after_shard")
+		return
+	}
+	if err != nil {
+		slog.Error("Ошибка чтения ленты сканов", "err", err)
+		sendJSONError(w, http.StatusInternalServerError, "Ошибка чтения ленты сканов")
+		return
+	}
+	sendJSON(w, http.StatusOK, feed)
 }
 
 func (s *Server) handleScannerDuplicates(w http.ResponseWriter, r *http.Request) {

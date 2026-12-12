@@ -593,8 +593,12 @@ func (s *Server) handleTaskCodesDump(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	codes, err := s.store.GetTaskCodesDump(taskID)
+	codes, err := s.store.GetTaskCodesDump(r.Context(), taskID)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			sendJSONError(w, http.StatusNotFound, fmt.Sprintf("Задача с ID %d не найдена", taskID))
+			return
+		}
 		slog.Error("API TASK-CODES-DUMP: Сбой вычитки", "task_id", taskID, "err", err)
 		sendJSONError(w, http.StatusInternalServerError, "Ошибка БД: "+err.Error())
 		return
@@ -624,8 +628,12 @@ func (s *Server) handleTaskCodesScanDump(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	scans, err := s.store.GetTaskScanReadsDump(taskID)
+	scans, err := s.store.GetTaskScanReadsDump(r.Context(), taskID)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			sendJSONError(w, http.StatusNotFound, fmt.Sprintf("Задача с ID %d не найдена", taskID))
+			return
+		}
 		slog.Error("API TASK-CODES-SCAN-DUMP: Сбой вычитки", "task_id", taskID, "err", err)
 		sendJSONError(w, http.StatusInternalServerError, "Ошибка БД: "+err.Error())
 		return

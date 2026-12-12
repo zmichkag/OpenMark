@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"rovnoMark/internal/models"
@@ -75,6 +76,22 @@ func openSQLite(path string) (*sql.DB, error) {
 	db.Exec("PRAGMA synchronous = NORMAL;")
 	db.Exec("PRAGMA foreign_keys = ON;")
 	return db, nil
+}
+
+func (s *Store) openCodesShard(shard, mode string) (*sql.DB, error) {
+	if filepath.Base(shard) != shard || shard == "" {
+		return nil, fmt.Errorf("некорректное имя файла шарда")
+	}
+	path, err := filepath.Abs(filepath.Join(s.dataDir, shard))
+	if err != nil {
+		return nil, err
+	}
+	path = filepath.ToSlash(path)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=" + mode + "&_pragma=busy_timeout(75)"}
+	return sql.Open("sqlite", uri.String())
 }
 
 func New(baseDir string, mode ...StorageMode) *Store {

@@ -47,7 +47,7 @@ func TestDuplicateAcceptance(t *testing.T) {
 		if err != nil || journal.Total == nil || *journal.Total != wantSuspects {
 			t.Fatalf("journal = %+v, expected %d suspects, error = %v", journal, wantSuspects, err)
 		}
-		reads, err := store.GetTaskScanReadsDump(int(taskID))
+		reads, err := store.GetTaskScanReadsDump(t.Context(), int(taskID))
 		if err != nil || len(reads) != wantScans {
 			t.Fatalf("got %d reads, expected %d, error = %v", len(reads), wantScans, err)
 		}
@@ -130,7 +130,7 @@ func TestLongAI21RemainsInScanJournal(t *testing.T) {
 				if err := manager.Close(); err != nil {
 					t.Fatal(err)
 				}
-				reads, err := store.GetTaskScanReadsDump(int(taskID))
+				reads, err := store.GetTaskScanReadsDump(t.Context(), int(taskID))
 				if err != nil {
 					t.Fatalf("reads = %+v, error = %v", reads, err)
 				}
@@ -186,7 +186,7 @@ func TestReconnectKeepsWindowWithoutUsingLastKI(t *testing.T) {
 			if err := manager.Close(); err != nil {
 				t.Fatal(err)
 			}
-			reads, err := store.GetTaskScanReadsDump(int(taskID))
+			reads, err := store.GetTaskScanReadsDump(t.Context(), int(taskID))
 			if err != nil || len(reads) != 2+len(tt.second) {
 				t.Fatalf("reads = %+v, error = %v", reads, err)
 			}
@@ -275,11 +275,11 @@ func TestDuplicateStreamBoundaries(t *testing.T) {
 		journal.Events[0].Reason != models.DuplicateAfterOtherKI || journal.Events[0].MinNoReads != 4 {
 		t.Fatalf("journal = %+v, error = %v", journal, err)
 	}
-	reads, err := store.GetTaskScanReadsDump(int(secondTask))
+	reads, err := store.GetTaskScanReadsDump(t.Context(), int(secondTask))
 	if err != nil || len(reads) != 1 || reads[0].Code != codeA {
 		t.Fatalf("new task reads = %+v, error = %v", reads, err)
 	}
-	reads, err = store.GetTaskScanReadsDump(int(firstTask))
+	reads, err = store.GetTaskScanReadsDump(t.Context(), int(firstTask))
 	if err != nil || len(reads) != 6 || reads[len(reads)-1].Code != codeC {
 		t.Fatalf("old task reads = %+v, error = %v", reads, err)
 	}
@@ -359,7 +359,7 @@ func TestDuplicateDetectionPreservesLegacyModes(t *testing.T) {
 		sendTestFrame(camera, start.Add(5*time.Second), codeA)
 		close(camera.events)
 		manager.Close()
-		reads, err := store.GetTaskScanReadsDump(int(taskID))
+		reads, err := store.GetTaskScanReadsDump(t.Context(), int(taskID))
 		if err != nil || len(reads) != 2+tt.noReads {
 			t.Fatalf("settings %s: reads = %+v, error = %v", tt.settings, reads, err)
 		}

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"rovnoMark/internal/models"
@@ -231,17 +232,19 @@ func (s *Store) GetScannerScansInTask(scannerID, taskID int) int {
 	return count
 }
 
-// GetTaskCodesDump возвращает полный массив кодов задания из шарда кодов
-func (s *Store) GetTaskCodesDump(taskID int) ([]models.TaskCode, error) {
-	db := s.getCodesDB()
+func queryTaskCodesDump(ctx context.Context, db *sql.DB, taskID, schemaVersion int) ([]models.TaskCode, error) {
+	weight := "COALESCE(weight, '')"
+	if schemaVersion == 1 {
+		weight = "''"
+	}
 	query := `
-		SELECT id, task_id, code, COALESCE(weight, ''), COALESCE(ext_id, ''), status, 
+		SELECT id, task_id, code, ` + weight + `, COALESCE(ext_id, ''), status,
 		       COALESCE(printer_id, 0), COALESCE(printer_index, 0), COALESCE(printed_at, '')
 		FROM task_codes 
 		WHERE task_id = ? 
 		ORDER BY id ASC`
 
-	rows, err := db.Query(query, taskID)
+	rows, err := db.QueryContext(ctx, query, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("ошибка выгрузки task_codes: %w", err)
 	}
@@ -262,22 +265,20 @@ func (s *Store) GetTaskCodesDump(taskID int) ([]models.TaskCode, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("ошибка чтения выгрузки task_codes: %w", err)
 	}
-	if list == nil {
-		list = make([]models.TaskCode, 0)
-	}
 	return list, nil
 }
 
-// GetTaskScanReadsDump возвращает все сканы по заданию из шарда кодов
-func (s *Store) GetTaskScanReadsDump(taskID int) ([]models.ScannerRead, error) {
-	db := s.getCodesDB()
+func queryTaskScanReadsDump(ctx context.Context, db *sql.DB, taskID, schemaVersion int) ([]models.ScannerRead, error) {
+	if schemaVersion == 1 || schemaVersion == 2 {
+		return nil, nil // До версии 3 сканы в шардах не хранились.
+	}
 	query := `
 		SELECT id, scanner_id, line_id, task_id, task_code_id, code, match_status, read_at
 		FROM scanner_reads
 		WHERE task_id = ?
 		ORDER BY id ASC`
 
-	rows, err := db.Query(query, taskID)
+	rows, err := db.QueryContext(ctx, query, taskID)
 	if err != nil {
 		return nil, fmt.Errorf("ошибка выгрузки scanner_reads: %w", err)
 	}
@@ -293,9 +294,6 @@ func (s *Store) GetTaskScanReadsDump(taskID int) ([]models.ScannerRead, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("ошибка чтения выгрузки scanner_reads: %w", err)
-	}
-	if list == nil {
-		list = make([]models.ScannerRead, 0)
 	}
 	return list, nil
 }
