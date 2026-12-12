@@ -631,10 +631,16 @@
         return date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     }
 
-    function formatScannerTime(value) {
+    function formatScannerTime(value, includeDate = false) {
         if (!value || value.startsWith('0001-')) return '-';
         const date = new Date(value);
-        return Number.isNaN(date.getTime()) ? value : date.toLocaleTimeString('ru-RU');
+        if (Number.isNaN(date.getTime())) return value;
+
+        const time = date.toLocaleTimeString('ru-RU');
+        if (!includeDate) return time;
+
+        const day = date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' });
+        return `${day} ${time}`;
     }
 
     function scannerRoleLabel(role) {
@@ -794,9 +800,9 @@
                                     <button class="btn" style="padding:1px 6px; font-size:0.7rem; background:#222; border-color:#444;" onclick="showScannerReads(${scanner.id}, '${scannerNameEscaped}')">
                                         ИСТОРИЯ
                                     </button>
-                                    <button class="btn" style="padding:1px 6px; font-size:0.7rem;" onclick="showScannerDuplicates(${scanner.id})">
+                                    ${scannerDuplicatesEnabled(scannerSettings(scanner)) ? `<button class="btn" style="padding:1px 6px; font-size:0.7rem;" onclick="showScannerDuplicates(${scanner.id})">
                                         ДУБЛИ
-                                    </button>
+                                    </button>` : ''}
                                 </div>
                             </div>
                             <div style="font-size:0.75rem; color:#aaa;">Хост: <b>${scanner.address}:${scanner.port || '-'}</b> (${scannerRoleLabel(scanner.role)})</div>
@@ -1139,7 +1145,7 @@
                     <div style="font-size:0.8rem; color:#aaa;">${scannerModeSummary(s)}</div>
                 </div>
                 <div>
-                    <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="showScannerDuplicates(${s.id})">ДУБЛИ</button>
+                    ${scannerDuplicatesEnabled(scannerSettings(s)) ? `<button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="showScannerDuplicates(${s.id})">ДУБЛИ</button>` : ''}
                     <button class="btn" style="padding:4px 8px; font-size:0.8rem;" onclick="openScannerModal(${s.id})">${unassigned ? 'Привязать' : 'ИЗМЕНИТЬ'}</button>
                 </div>
             </div>`;
@@ -1333,6 +1339,10 @@
         return String(settings.trigger_mode || '').trim().toLowerCase() === 'hardware' ? 'hardware' : 'freerun';
     }
 
+    function scannerDuplicatesEnabled(settings) {
+        return scannerMode(settings) === 'freerun' && settings.duplicate_detection_enabled === true;
+    }
+
     function scannerNoReads(settings) {
         const n = settings.duplicate_min_noreads;
         return Number.isSafeInteger(n) && n >= 1 ? n : 3;
@@ -1341,7 +1351,7 @@
     function scannerModeSummary(scanner) {
         const settings = scannerSettings(scanner);
         if (scannerMode(settings) === 'hardware') return 'Аппаратный триггер';
-        return settings.duplicate_detection_enabled === true
+        return scannerDuplicatesEnabled(settings)
             ? `Потоковый · поиск повторов включён (N = ${scannerNoReads(settings)})`
             : 'Потоковый · поиск повторов выключен';
     }
@@ -1531,8 +1541,8 @@
                 <table style="margin-bottom:0;">
                     <thead><tr><th>Повтор</th><th>Первое чтение</th><th>КИ</th><th>Задание</th><th>Основание</th></tr></thead>
                     <tbody>${journal.events.map(event => `<tr>
-                        <td>${esc(formatScannerTime(event.repeat_read_at))}</td>
-                        <td>${esc(formatScannerTime(event.first_read_at))}</td>
+                        <td>${esc(formatScannerTime(event.repeat_read_at, true))}</td>
+                        <td>${esc(formatScannerTime(event.first_read_at, true))}</td>
                         <td class="scanner-code">${esc(event.ki)}</td>
                         <td>${esc(String(event.task_id))}</td>
                         <td>${event.reason === 'consecutive_noreads'
