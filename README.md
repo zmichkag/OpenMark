@@ -52,7 +52,7 @@
 4. **Транспорт и интерфейс (internal/api & UI)**
 - **API Server:** Изолированный роутер без глобального ServeMux.
 - **1C/MES Gateway:** Эндпоинты /api/task/create, /api/task/append, /api/task/stop, /api/system/info.
-- **Quality Control & Live:** Эндпоинты /api/code/info (ОКК) и /api/dashboard/live.
+- **Quality Control & Live:** Эндпоинты /api/code/info (ОКК), /api/v1/code/info (задания, сканы и дубли по коду маркировки) и /api/dashboard/live.
 - **Embedded UI:** Три автономных SPA-интерфейса в embed.FS (Инженерная панель, Диспетчер линий /frontend2, Терминал ОКК /okk).
 
 5. **Метаданные и White-label (internal/version, internal/brand)**

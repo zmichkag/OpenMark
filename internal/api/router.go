@@ -31,6 +31,7 @@ func (s *Server) InitRoutes() http.Handler {
 	mux.HandleFunc("/api/task/info", s.handleTaskInfo)
 	mux.HandleFunc("/api/task/active", s.handleTaskActive)
 	mux.HandleFunc("/api/code/info", s.handleCodeInfo)
+	mux.HandleFunc("/api/v1/code/info", s.handleCodeInfoV1)
 	mux.HandleFunc("/api/dashboard/live", s.handleDashboardLive)
 	// Выгрузка полных срезов заданий для 1С
 	mux.HandleFunc("/api/task_codes/", s.handleTaskCodesDump)

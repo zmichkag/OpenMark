@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -76,6 +77,18 @@ func (s *Store) RecordDuplicate(shard string, event models.DuplicateEvent) error
 	return err
 }
 
+const duplicateEventColumns = `id, ki, scanner_id, line_id, task_id,
+	first_read_at, repeat_read_at, reason, min_noreads, noread_count,
+	other_ki, first_shard, COALESCE(first_read_id, 0), status`
+
+func scanDuplicateEvent(rows *sql.Rows) (models.DuplicateEvent, error) {
+	var event models.DuplicateEvent
+	err := rows.Scan(&event.ID, &event.KI, &event.ScannerID, &event.LineID, &event.TaskID,
+		&event.FirstReadAt, &event.RepeatReadAt, &event.Reason, &event.MinNoReads, &event.NoReadCount,
+		&event.OtherKI, &event.FirstShard, &event.FirstReadID, &event.Status)
+	return event, err
+}
+
 type DuplicateFilter struct {
 	ScannerID int
 	TaskID    int
@@ -140,19 +153,15 @@ func (s *Store) GetDuplicateJournal(ctx context.Context, filter DuplicateFilter)
 	if filter.Limit <= 0 || filter.Limit > 500 {
 		filter.Limit = 100
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, ki, scanner_id, line_id, task_id,
-		first_read_at, repeat_read_at, reason, min_noreads, noread_count,
-		other_ki, first_shard, COALESCE(first_read_id, 0), status FROM duplicate_events`+
+	rows, err := tx.QueryContext(ctx, "SELECT "+duplicateEventColumns+" FROM duplicate_events"+
 		where+" ORDER BY repeat_read_at DESC, id DESC LIMIT ?", append(args, filter.Limit)...)
 	if err != nil {
 		return result, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var event models.DuplicateEvent
-		if err := rows.Scan(&event.ID, &event.KI, &event.ScannerID, &event.LineID, &event.TaskID,
-			&event.FirstReadAt, &event.RepeatReadAt, &event.Reason, &event.MinNoReads, &event.NoReadCount,
-			&event.OtherKI, &event.FirstShard, &event.FirstReadID, &event.Status); err != nil {
+		event, err := scanDuplicateEvent(rows)
+		if err != nil {
 			return result, err
 		}
 		result.Events = append(result.Events, event)
