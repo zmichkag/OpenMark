@@ -71,7 +71,7 @@ try {
     ) -join ' '
 
     New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
-    & $GoExe build -buildvcs=false -mod=readonly -trimpath -ldflags $flags -o $staged ./cmd/gateway
+    & $GoExe run ./tools/winbuild "$version-legacy" AstraPrint AstraForce (Split-Path -Leaf $output) -buildvcs=false -mod=readonly -trimpath -ldflags $flags -o $staged ./cmd/gateway
     if ($LASTEXITCODE -ne 0) { throw 'Legacy build failed.' }
 
     $target = Get-WindowsImageTarget -Path $staged

@@ -56,7 +56,7 @@ echo -e "\033[32mCHANGELOG.md created successfully!\033[0m"
 echo -e "\033[36mBuilding ${APP_NAME} version ${VERSION} (commit: ${GIT_COMMIT})...\033[0m"
 
 # Windows amd64
-GOOS=windows GOARCH=amd64 go build -ldflags "${LD_FLAGS}" -o "bin/${APP_NAME}-windows-amd64.exe" ./cmd/gateway/
+GOOS="$(go env GOHOSTOS)" GOARCH="$(go env GOHOSTARCH)" go run ./tools/winbuild "${VERSION}" "${BRAND_NAME}" "${VENDOR}" "${APP_NAME}-windows-amd64.exe" -ldflags "${LD_FLAGS}" -o "bin/${APP_NAME}-windows-amd64.exe" ./cmd/gateway/
 
 # Linux amd64
 GOOS=linux GOARCH=amd64 go build -ldflags "${LD_FLAGS}" -o "bin/${APP_NAME}-linux-amd64" ./cmd/gateway/

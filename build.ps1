@@ -63,9 +63,10 @@ Write-Host "CHANGELOG.md created successfully!" -ForegroundColor Green
 Write-Host "Building $AppName version $Version (commit: $GitCommit)..." -ForegroundColor Cyan
 
 # Windows amd64
-$env:GOOS = "windows"
-$env:GOARCH = "amd64"
-go build -ldflags $LdFlags -o "bin/$AppName-windows-amd64.exe" ./cmd/gateway/
+$env:GOOS = go env GOHOSTOS
+$env:GOARCH = go env GOHOSTARCH
+go run ./tools/winbuild $Version $BrandName $Vendor "$AppName-windows-amd64.exe" -ldflags $LdFlags -o "bin/$AppName-windows-amd64.exe" ./cmd/gateway/
+if ($LASTEXITCODE -ne 0) { throw 'Windows build failed.' }
 
 # Linux amd64
 $env:GOOS = "linux"
